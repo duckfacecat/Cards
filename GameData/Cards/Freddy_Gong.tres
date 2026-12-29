@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_fcxsv"]
+
+[resource]
+script = ExtResource("1_fcxsv")
+database_id = "custom_CARD_HYDRA_TITLE"
+title = "Freddy Gong"
+description = "CARD_HYDRA_DESC"
+attack = 6
+defense = 15
+cost = 2
+price = 10
+color = Color(0.4, 0.6, 0.2, 1)
+image_path = "res://assets/Pics/Cards/Freddy Gong.png"
+rarity = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.4, 0.6, 0.2, 1)
+level_3_color = Color(0.4, 0.6, 0.2, 1)

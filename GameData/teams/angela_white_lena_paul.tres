@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_e3vbu"]
+
+[resource]
+script = ExtResource("1_e3vbu")
+team_id = "angela_white_lena_paul"
+title = "Angela White Lena Paul"
+priority = 6
+member_card_ids = PackedStringArray("custom_Angela_White", "custom_Lena_Paul")
+bonuses = {
+"attack": 20,
+"def_back": 20,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"custom_Angela_White": {},
+"custom_Lena_Paul": {}
+}

@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_67irs"]
+
+[resource]
+script = ExtResource("1_67irs")
+database_id = "card_lily_blossom"
+title = "Lily Blossom"
+description = "Birthday:
+2003-02-24
+Height:
+156 cm (5 feet 1 inches)
+Weight:
+45 kg (99 lbs)"
+birthday = "2003"
+flag = "hu"
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+rarity = 1
+xp_to_level_3 = 1
+level_2_card_traits = [12]
+level_2_traits_override = true
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_def_back = 50
+level_3_card_traits = [5, 9, 10, 11, 12]
+level_3_traits_override = true
+level_3_color = Color(0.5, 0.5, 0.6, 1)

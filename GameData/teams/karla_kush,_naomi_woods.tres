@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_5um6t"]
+
+[resource]
+script = ExtResource("1_5um6t")
+team_id = "karla_kush,_naomi_woods"
+title = "Karla Kush, Naomi Woods"
+priority = 24
+member_card_ids = PackedStringArray("card_karla_kush", "card_naomi_woods")
+deploy_order_index = 0
+use_hidden_perks = false

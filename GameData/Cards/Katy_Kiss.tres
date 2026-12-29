@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_uicbw"]
+
+[resource]
+script = ExtResource("1_uicbw")
+database_id = "card_katy_kiss"
+title = "Katy Kiss"
+description = "Birthday:
+1993-04-14
+Height:
+176 cm (5 feet 9 inches)
+Weight:
+55 kg (121 lbs)"
+birthday = "1993"
+flag = "us"
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+card_traits = [20]
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_color = Color(0.5, 0.5, 0.6, 1)

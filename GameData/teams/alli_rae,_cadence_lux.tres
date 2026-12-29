@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_rau0w"]
+
+[resource]
+script = ExtResource("1_rau0w")
+team_id = "alli_rae,_cadence_lux"
+title = "Alli Rae, Cadence Lux"
+priority = 10
+member_card_ids = PackedStringArray("custom_Alli_Rae", "custom_Cadence_Lux")
+bonuses = {
+"attack": 20,
+"def_back": 0,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"custom_Alli_Rae": {},
+"custom_Cadence_Lux": {}
+}

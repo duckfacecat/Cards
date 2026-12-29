@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="CardData" format=3 uid="uid://b8l15kf3v4o2u"]
+
+[ext_resource type="Texture2D" uid="uid://c1885u6tayc7f" path="res://HWnFgXsXoAAQLXM.jpg" id="1_73g8c"]
+[ext_resource type="Script" uid="uid://886l53jrad7o" path="res://Scripts/CardData.gd" id="1_ori4y"]
+
+[resource]
+script = ExtResource("1_ori4y")
+title = "Defend"
+description = "Defend 6 damage."
+type = 1
+art = ExtResource("1_73g8c")
+metadata/_custom_type_script = "uid://886l53jrad7o"

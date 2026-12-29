@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="CardData" format=3 uid="uid://bslkuloqt1p7l"]
+
+[ext_resource type="Script" uid="uid://886l53jrad7o" path="res://Scripts/CardData.gd" id="1_nkyg3"]
+[ext_resource type="Texture2D" uid="uid://b57qf85b65egr" path="res://HWj8giaWgAASiGO.jpg" id="1_sselp"]
+
+[resource]
+script = ExtResource("1_nkyg3")
+title = "Heal"
+description = "Heal 6 damage."
+type = 2
+art = ExtResource("1_sselp")
+metadata/_custom_type_script = "uid://886l53jrad7o"

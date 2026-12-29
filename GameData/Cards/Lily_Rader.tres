@@ -1,0 +1,49 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_ki26e"]
+
+[resource]
+script = ExtResource("1_ki26e")
+database_id = "custom_Lily_Rader"
+title = "Lily Rader"
+description = "Birthday:
+1996-08-15
+Height:
+168 cm (5 feet 6 inches)
+Weight:
+52 kg (115 lbs)"
+birthday = "1996"
+flag = "us"
+attack = 13
+def_front = 59
+def_top = 59
+cost = 1
+price = 5
+image_path = "res://assets/Pics/Cards/lily rader 1.png"
+card_traits = [8, 12, 18, 20]
+rarity = 1
+visual_theme = {
+"ability_background": Color(0.9980469, 0.9980469, 0.9980469, 1),
+"ability_frame": Color(0.88, 0.72, 0.38, 1),
+"ability_text": Color(0.025390744, 0.025390744, 0.025390744, 1),
+"attack_background": Color(0.055, 0.06, 0.07, 1),
+"attack_frame": Color(0.88, 0.72, 0.38, 1),
+"attack_text": Color(1, 1, 1, 1),
+"attack_text_outline": Color(0.025, 0.02, 0.014, 1),
+"card_text": Color(1, 1, 1, 1),
+"card_text_outline": Color(0.05859381, 0.05859381, 0.05859381, 1),
+"connected_defense_background": Color(0.76367193, 0.5875051, 0.20434208, 1),
+"connected_defense_frame": Color(1, 1, 1, 1),
+"connected_defense_text": Color(0, 0, 0, 1),
+"connected_defense_text_outline": Color(0.91992193, 0.91992193, 0.91992193, 1),
+"defense_background": Color(0.08203131, 0.077372685, 0.061843935, 1),
+"defense_button_background": Color(0.033203363, 0.27490205, 1, 1),
+"defense_button_frame": Color(0.88, 0.72, 0.38, 1),
+"defense_button_text": Color(0.6250001, 0.5616036, 0.41015637, 1),
+"defense_frame": Color(1, 1, 1, 1),
+"defense_text": Color(1, 1, 1, 1),
+"defense_text_outline": Color(0.5195313, 0.5195313, 0.5195313, 1),
+"xp_fill": Color(0.88, 0.72, 0.38, 1),
+"xp_track": Color(0.08, 0.08, 0.08, 1)
+}
+xp_to_level_3 = 1

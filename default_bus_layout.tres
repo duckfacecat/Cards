@@ -1,0 +1,4 @@
+[gd_resource type="AudioBusLayout" format=3 uid="uid://d4bc7pu3w4b0s"]
+
+[resource]
+bus/0/send = &"New Bus"

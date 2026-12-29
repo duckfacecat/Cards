@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_v2t2c"]
+
+[resource]
+script = ExtResource("1_v2t2c")
+team_id = "maitland_ward,_adriana_chechik"
+title = "Maitland Ward, Adriana Chechik"
+priority = 3
+member_card_ids = PackedStringArray("custom_Adriana_Chechik", "custom_Maitland_Ward")
+bonuses = {
+"attack": 20,
+"def_back": 0,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"custom_Adriana_Chechik": {
+"death": "res://assets/Pics/Cards/Adriana Chechik.png",
+"level_1": "res://assets/Pics/Cards/Adriana Chechik.png",
+"level_2": "res://assets/Pics/Cards/Adriana Chechik.png",
+"level_3": "res://assets/Pics/Cards/Adriana Chechik.png"
+},
+"custom_Maitland_Ward": {
+"death": "res://assets/Pics/Cards/Maitland Ward.png",
+"level_1": "res://assets/Pics/Cards/Maitland Ward.png",
+"level_2": "res://assets/Pics/Cards/Maitland Ward.png",
+"level_3": "res://assets/Pics/Cards/Maitland Ward.png"
+}
+}

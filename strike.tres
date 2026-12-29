@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="CardData" format=3 uid="uid://d2ycuul4hsf1l"]
+
+[ext_resource type="Texture2D" uid="uid://bi71eoum4gk33" path="res://HTGxDbPaYAA9Dli.jpg" id="1_hm525"]
+[ext_resource type="Script" uid="uid://886l53jrad7o" path="res://Scripts/CardData.gd" id="1_nkcgb"]
+
+[resource]
+script = ExtResource("1_nkcgb")
+title = "Удар"
+art = ExtResource("1_hm525")
+metadata/_custom_type_script = "uid://886l53jrad7o"

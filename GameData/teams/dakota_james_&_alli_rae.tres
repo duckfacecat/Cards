@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_v2gfp"]
+
+[resource]
+script = ExtResource("1_v2gfp")
+team_id = "dakota_james_&_alli_rae"
+title = "Dakota James & Alli Rae"
+priority = 19
+member_card_ids = PackedStringArray("custom_Alli_Rae", "card_dakota_james")
+bonuses = {
+"attack": 20,
+"def_back": 20,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"card_dakota_james": {},
+"custom_Alli_Rae": {}
+}
+deploy_order_index = 0

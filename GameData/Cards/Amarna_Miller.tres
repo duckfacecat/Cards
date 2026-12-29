@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_u0vih"]
+
+[resource]
+script = ExtResource("1_u0vih")
+database_id = "custom_Amarna_Miller"
+title = "Amarna Miller"
+description = "Birthday:
+1990-10-29
+Height:
+163 cm (5 feet 4 inches)
+Weight:
+50 kg (110 lbs)"
+birthday = "1990"
+flag = "es"
+attack = 13
+def_front = 59
+def_top = 59
+cost = 1
+price = 5
+image_path = "res://assets/Pics/Cards/Amarna Miller1.png"
+card_traits = [7]
+rarity = 1
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+design_variant = "gold"
+level_3_color = Color(0.5, 0.5, 0.6, 1)

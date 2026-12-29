@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_7w3r6"]
+
+[resource]
+script = ExtResource("1_7w3r6")
+database_id = "card_gabbie_carter"
+title = "Gabbie Carter"
+description = "Birthday:
+2000-08-04
+Height:
+170 cm (5 feet 7 inches)
+Weight:
+52 kg (115 lbs)"
+birthday = "2000"
+flag = "us"
+attack = 15
+def_front = 55
+def_top = 55
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+rarity = 1
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_color = Color(0.5, 0.5, 0.6, 1)

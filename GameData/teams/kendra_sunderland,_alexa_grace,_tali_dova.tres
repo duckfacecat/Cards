@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_rm64q"]
+
+[resource]
+script = ExtResource("1_rm64q")
+team_id = "kendra_sunderland,_alexa_grace,_tali_dova"
+title = "Kendra Sunderland, Alexa Grace, Tali Dova"
+priority = 7
+member_card_ids = PackedStringArray("card_alexa_grace", "custom_Kendra_Sunderland", "card_tali_dova")
+bonuses = {
+"attack": 20,
+"def_back": 20,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"card_alexa_grace": {},
+"card_tali_dova": {},
+"custom_Kendra_Sunderland": {}
+}
+deploy_order_index = 0

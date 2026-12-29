@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_6g8o4"]
+
+[resource]
+script = ExtResource("1_6g8o4")
+database_id = "card_chloe_amour"
+title = "Chloe Amour"
+description = "Birthday:
+1991-05-30
+Height:
+162 cm (5 feet 4 inches)
+Weight:
+48 kg (106 lbs)"
+birthday = "1991"
+flag = "us"
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+design_variant = "silver"
+level_3_color = Color(0.5, 0.5, 0.6, 1)

@@ -1,0 +1,48 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_05cen"]
+
+[resource]
+script = ExtResource("1_05cen")
+database_id = "custom_Anya_Olsen"
+title = "Anya Olsen"
+description = "Birthday:
+1994-09-27
+Height:
+160 cm (5 feet 3 inches)
+Weight:
+50 kg (110 lbs)"
+birthday = "1994"
+flag = "us"
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 10
+color = Color(0.5, 0.5, 0.6, 1)
+image_path = "res://assets/Pics/Cards/Anya Olsen1.png"
+card_traits = [6, 7, 12]
+rarity = 1
+typography_overrides = {
+"date": {
+"bold": false,
+"font_path": "",
+"font_size": 15
+},
+"title": {
+"bold": false,
+"font_path": "",
+"font_size": 15
+},
+"traits": {
+"bold": false,
+"font_path": "",
+"font_size": 15
+}
+}
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_color = Color(0.5, 0.5, 0.6, 1)
+metadata/price_v131 = true

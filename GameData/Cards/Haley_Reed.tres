@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_xbo1b"]
+
+[resource]
+script = ExtResource("1_xbo1b")
+database_id = "custom_Haley_Reed"
+title = "Haley Reed"
+description = "Birthday:
+1996-12-20
+Height:
+178 cm (5 feet 10 inches)
+Weight:
+56 kg (123 lbs)"
+birthday = "1996"
+flag = "us"
+attack = 18
+def_front = 44
+def_top = 44
+def_back = 44
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+image_path = "res://assets/Pics/Cards/Haley Reed.png"
+card_traits = [5, 6, 7, 9, 10, 11, 12, 16]
+rarity = 1
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_color = Color(0.5, 0.5, 0.6, 1)

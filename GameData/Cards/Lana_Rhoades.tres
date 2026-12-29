@@ -1,0 +1,34 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_75p4e"]
+
+[resource]
+script = ExtResource("1_75p4e")
+database_id = "custom_lana_rhoades"
+title = "Lana Rhoades"
+description = "Birthday:
+1996-09-06
+Height:
+165 cm (5 feet 5 inches)
+Weight:
+52 kg (115 lbs)"
+birthday = "1996"
+flag = "us"
+identity_offset_x = 1.0
+attack = 17
+def_front = 45
+def_top = 45
+def_back = 45
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+image_path = "res://assets/Pics/Cards/Lana Roades.png"
+card_traits = [5, 6, 7, 8, 12, 16]
+rarity = 2
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_identity_offset_x = 1.0
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_identity_offset_x = 1.0
+level_3_color = Color(0.5, 0.5, 0.6, 1)

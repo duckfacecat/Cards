@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_np257"]
+
+[resource]
+script = ExtResource("1_np257")
+database_id = "card_dredd"
+title = "Dredd"
+description = ""
+flag = "us"
+attack = 24
+defense = 55
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+card_traits = [14]
+rarity = 2
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_color = Color(0.5, 0.5, 0.6, 1)

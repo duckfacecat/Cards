@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_iicay"]
+
+[resource]
+script = ExtResource("1_iicay")
+database_id = "custom_Elsa_97756"
+title = "Elsa Jean"
+description = "Birthday:
+1996-09-01
+Height:
+160 cm (5 feet 3 inches)
+Weight:
+45 kg (99 lbs)"
+short_description = "160 cm  46 kg"
+birthday = "1996"
+flag = "us"
+attack = 13
+def_front = 59
+def_top = 59
+color = Color(0.3, 0.4, 0.7, 1)
+image_path = "res://assets/Pics/Cards/Elsa2.png"
+card_traits = [8, 12, 18, 20]
+rarity = 2
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.3, 0.4, 0.7, 1)
+level_3_def_back = 59
+level_3_card_traits = [5, 8, 12]
+level_3_traits_override = true
+level_3_color = Color(0.3, 0.4, 0.7, 1)

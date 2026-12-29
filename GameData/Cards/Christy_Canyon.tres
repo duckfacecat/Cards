@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_68585"]
+
+[resource]
+script = ExtResource("1_68585")
+database_id = "custom_11"
+title = "Christy Canyon"
+description = "Birthday:
+1966-06-17
+Height:
+170 cm (5 feet 7 inches)
+Weight:
+56 kg (123 lbs)"
+birthday = "1966"
+flag = "us"
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+image_path = "res://assets/Pics/Cards/Teams/american_milf/Christy_Canyon/1/Christy Canyon1.png"
+card_traits = [17]
+is_team_special = true
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_color = Color(0.5, 0.5, 0.6, 1)

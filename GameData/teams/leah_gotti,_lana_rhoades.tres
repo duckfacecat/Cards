@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_vrfsv"]
+
+[resource]
+script = ExtResource("1_vrfsv")
+team_id = "leah_gotti,_lana_rhoades"
+title = "Leah Gotti, Lana Rhoades"
+priority = 14
+member_card_ids = PackedStringArray("custom_lana_rhoades", "custom_Leah_Gotti")
+bonuses = {
+"attack": 20,
+"def_back": 20,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"custom_Leah_Gotti": {},
+"custom_lana_rhoades": {}
+}

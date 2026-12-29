@@ -1,0 +1,73 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+OpenGL API 3.3.0 NVIDIA 391.35 - Compatibility - Using Device: NVIDIA - GeForce GT 730
+
+Глобальный шрифт Gotham успешно применён!
+WARNING: Не удалось загрузить изображение элемента MainMenuBackground: res://Новая папка/4513898-farrah-flower-model-women-pornstar-blacked.com.jpg
+   at: push_warning (core/variant/variant_utility.cpp:1033)
+   GDScript backtrace (most recent call first):
+       [0] _apply_ui_element_visuals (res://Scripts/Global.gd:839)
+       [1] apply_ui_element (res://Scripts/Global.gd:814)
+       [2] register_ui_element (res://Scripts/Global.gd:666)
+       [3] _build_main_menu (res://MainMenu.gd:42)
+       [4] _ready (res://MainMenu.gd:26)
+WARNING: Не удалось загрузить изображение элемента MainMenuBackground: res://Новая папка/4513898-farrah-flower-model-women-pornstar-blacked.com.jpg
+   at: push_warning (core/variant/variant_utility.cpp:1033)
+   GDScript backtrace (most recent call first):
+       [0] _apply_ui_element_visuals (res://Scripts/Global.gd:839)
+       [1] apply_ui_element (res://Scripts/Global.gd:814)
+       [2] refresh_ui_screen (res://Scripts/Global.gd:534)
+       [3] register_ui_screen (res://Scripts/Global.gd:498)
+       [4] _build_main_menu (res://MainMenu.gd:108)
+       [5] _ready (res://MainMenu.gd:26)
+WARNING: Не удалось загрузить изображение элемента MainMenuBackground: res://Новая папка/4513898-farrah-flower-model-women-pornstar-blacked.com.jpg
+   at: push_warning (core/variant/variant_utility.cpp:1033)
+   GDScript backtrace (most recent call first):
+       [0] _apply_ui_element_visuals (res://Scripts/Global.gd:839)
+       [1] apply_ui_element (res://Scripts/Global.gd:814)
+       [2] refresh_ui_screen (res://Scripts/Global.gd:534)
+       [3] _refresh_ui_screen_after_layout (res://Scripts/Global.gd:511)
+WARNING: Не удалось загрузить изображение элемента MainMenuBackground: res://Новая папка/4513898-farrah-flower-model-women-pornstar-blacked.com.jpg
+   at: push_warning (core/variant/variant_utility.cpp:1033)
+   GDScript backtrace (most recent call first):
+       [0] _apply_ui_element_visuals (res://Scripts/Global.gd:839)
+       [1] apply_ui_element (res://Scripts/Global.gd:814)
+       [2] refresh_ui_screen (res://Scripts/Global.gd:534)
+       [3] _refresh_registered_layout (res://MainMenu.gd:252)
+WARNING: Не удалось загрузить изображение элемента MainMenuBackground: res://Новая папка/4513898-farrah-flower-model-women-pornstar-blacked.com.jpg
+   at: push_warning (core/variant/variant_utility.cpp:1033)
+   GDScript backtrace (most recent call first):
+       [0] _apply_ui_element_visuals (res://Scripts/Global.gd:839)
+       [1] apply_ui_element (res://Scripts/Global.gd:814)
+       [2] refresh_ui_screen (res://Scripts/Global.gd:534)
+       [3] _refresh_registered_layout (res://MainMenu.gd:252)
+WARNING: Не удалось загрузить изображение элемента MainMenuBackground: res://Новая папка/4513898-farrah-flower-model-women-pornstar-blacked.com.jpg
+   at: push_warning (core/variant/variant_utility.cpp:1033)
+   GDScript backtrace (most recent call first):
+       [0] _apply_ui_element_visuals (res://Scripts/Global.gd:839)
+       [1] apply_ui_element (res://Scripts/Global.gd:814)
+       [2] refresh_ui_screen (res://Scripts/Global.gd:534)
+       [3] _refresh_registered_layout (res://MainMenu.gd:252)
+WARNING: Не удалось загрузить изображение элемента @ColorRect@3661: res://Новая папка/4513898-farrah-flower-model-women-pornstar-blacked.com.jpg
+   at: push_warning (core/variant/variant_utility.cpp:1033)
+   GDScript backtrace (most recent call first):
+       [0] _apply_ui_element_visuals (res://Scripts/Global.gd:839)
+       [1] apply_ui_element (res://Scripts/Global.gd:814)
+       [2] register_ui_element (res://Scripts/Global.gd:666)
+       [3] _build_ui (res://Scripts/Battle.gd:2988)
+       [4] _ready (res://Scripts/Battle.gd:2939)
+WARNING: Не удалось загрузить изображение элемента @ColorRect@3661: res://Новая папка/4513898-farrah-flower-model-women-pornstar-blacked.com.jpg
+   at: push_warning (core/variant/variant_utility.cpp:1033)
+   GDScript backtrace (most recent call first):
+       [0] _apply_ui_element_visuals (res://Scripts/Global.gd:839)
+       [1] apply_ui_element (res://Scripts/Global.gd:814)
+       [2] refresh_ui_screen (res://Scripts/Global.gd:534)
+       [3] register_ui_screen (res://Scripts/Global.gd:498)
+       [4] _build_ui (res://Scripts/Battle.gd:3154)
+       [5] _ready (res://Scripts/Battle.gd:2939)
+WARNING: Не удалось загрузить изображение элемента @ColorRect@3661: res://Новая папка/4513898-farrah-flower-model-women-pornstar-blacked.com.jpg
+   at: push_warning (core/variant/variant_utility.cpp:1033)
+   GDScript backtrace (most recent call first):
+       [0] _apply_ui_element_visuals (res://Scripts/Global.gd:839)
+       [1] apply_ui_element (res://Scripts/Global.gd:814)
+       [2] refresh_ui_screen (res://Scripts/Global.gd:534)
+       [3] _refresh_ui_screen_after_layout (res://Scripts/Global.gd:511)

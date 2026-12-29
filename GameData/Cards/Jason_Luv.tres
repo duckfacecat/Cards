@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_fix13"]
+
+[resource]
+script = ExtResource("1_fix13")
+database_id = "custom_Jason_Luv"
+title = "Jason Luv"
+description = "CARD_HYDRA_DESC"
+short_description = "195 cm 107 kg"
+birthday = "1985"
+attack = 5
+defense = 18
+cost = 2
+price = 15
+color = Color(0, 0, 0, 1)
+image_path = "res://assets/Pics/Cards/Jason Luv 1.png"
+death_image_path = "res://assets/Pics/Cards/Jason Luv 1.png"
+card_traits = [1, 4]
+rarity = 2
+xp_to_level_3 = 1
+level_2_image_path = "res://assets/Pics/Cards/ФОН.png"
+level_2_color = Color(0, 0, 0, 1)
+level_3_color = Color(0, 0, 0, 1)

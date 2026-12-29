@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_uywbu"]
+
+[resource]
+script = ExtResource("1_uywbu")
+team_id = "maitland_ward,_bree_daniels"
+title = "Maitland Ward, Bree Daniels"
+priority = 18
+member_card_ids = PackedStringArray("card_bree_daniels", "custom_Maitland_Ward")
+bonuses = {
+"attack": 20,
+"def_back": 20,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"card_bree_daniels": {},
+"custom_Maitland_Ward": {}
+}

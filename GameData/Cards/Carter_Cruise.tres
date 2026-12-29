@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_bj5mp"]
+
+[resource]
+script = ExtResource("1_bj5mp")
+database_id = "card_carter_cruise"
+title = "Carter Cruise"
+description = "Birthday:
+1991-04-24
+Height:
+162 cm (5 feet 4 inches)
+Weight:
+57 kg (126 lbs)"
+birthday = "1991"
+flag = "us"
+attack = 13
+def_front = 59
+def_top = 59
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+card_traits = [7, 12]
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_card_traits = [7, 8, 12]
+level_2_traits_override = true
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_card_traits = [7, 8, 12]
+level_3_traits_override = true
+level_3_color = Color(0.5, 0.5, 0.6, 1)

@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_s7saa"]
+
+[resource]
+script = ExtResource("1_s7saa")
+team_id = "anya_olsen,_sydney_cole"
+title = "Anya Olsen, Sydney Cole"
+priority = 4
+member_card_ids = PackedStringArray("custom_Anya_Olsen", "custom_Sydney_Cole")
+bonuses = {
+"attack": 10,
+"def_back": 0,
+"def_front": 10,
+"def_top": 10,
+"defense": 0
+}
+alternate_covers = {
+"custom_Anya_Olsen": {},
+"custom_Sydney_Cole": {}
+}

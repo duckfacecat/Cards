@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_7gokv"]
+
+[resource]
+script = ExtResource("1_7gokv")
+team_id = "khloe_kapri,_cadence_lux_and_karla_kush"
+title = "Khloe Kapri, Cadence Lux And Karla Kush"
+priority = 2
+member_card_ids = PackedStringArray("card_karla_kush", "card_khloe_kapri", "custom_Cadence_Lux")
+deploy_order_index = 0
+use_hidden_perks = false

@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_05ywa"]
+
+[resource]
+script = ExtResource("1_05ywa")
+database_id = "card_layna_landry"
+title = "Layna Landry"
+description = "Birthday:
+1995-04-24
+Height:
+175 cm (5 feet 9 inches)
+Weight:
+66 kg (146 lbs)"
+birthday = "1995"
+flag = "us"
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+card_traits = [7]
+xp_to_level_3 = 1
+level_2_card_traits = [7, 8]
+level_2_traits_override = true
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_card_traits = [7, 8]
+level_3_traits_override = true
+level_3_color = Color(0.5, 0.5, 0.6, 1)

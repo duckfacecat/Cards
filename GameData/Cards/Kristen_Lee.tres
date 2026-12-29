@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_i8dc8"]
+
+[resource]
+script = ExtResource("1_i8dc8")
+database_id = "card_kristen_lee"
+title = "Kristen Lee"
+description = "Birthday:
+1995-04-10
+Height:
+163 cm (5 feet 4 inches)
+Weight:
+54 kg (119 lbs)"
+birthday = "1995"
+flag = "us"
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_color = Color(0.5, 0.5, 0.6, 1)

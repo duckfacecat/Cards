@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_ki5is"]
+
+[resource]
+script = ExtResource("1_ki5is")
+database_id = "card_joseline_kelly"
+title = "Joseline Kelly"
+description = "Birthday:
+1997-03-22
+Height:
+163 cm (5 feet 4 inches)
+Weight:
+48 kg (106 lbs)"
+birthday = "1997"
+flag = "us"
+identity_reverse_order = true
+identity_offset_y = 145.0
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+card_traits = [7, 12, 18, 20]
+rarity = 1
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_color = Color(0.5, 0.5, 0.6, 1)

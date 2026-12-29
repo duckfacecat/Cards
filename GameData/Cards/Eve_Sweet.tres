@@ -1,0 +1,40 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_xvmqx"]
+
+[resource]
+script = ExtResource("1_xvmqx")
+database_id = "custom_Eve_Sweet"
+title = "Eve Sweet"
+description = "Birthday:
+1995-04-08
+Height:
+160 cm (5 feet 3 inches)"
+birthday = "1995"
+flag = "ro"
+identity_offset_x = 2.0
+identity_offset_y = 11.0
+birthday_offset_x = 2.0
+flag_offset_x = 2.0
+attack = 14
+def_front = 57
+def_top = 57
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+image_path = "res://assets/Pics/Cards/Eve Sweet.png"
+card_traits = [8, 10, 16]
+rarity = 1
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_identity_offset_x = 2.0
+level_2_identity_offset_y = 11.0
+level_2_birthday_offset_x = 2.0
+level_2_flag_offset_x = 2.0
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_identity_offset_x = 2.0
+level_3_identity_offset_y = 11.0
+level_3_birthday_offset_x = 2.0
+level_3_flag_offset_x = 2.0
+level_3_color = Color(0.5, 0.5, 0.6, 1)

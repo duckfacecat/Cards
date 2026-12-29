@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_0ur0y"]
+
+[resource]
+script = ExtResource("1_0ur0y")
+team_id = "kendra_sunderland_jillian_janson"
+title = "Kendra Sunderland, Jillian Janson"
+priority = 8
+member_card_ids = PackedStringArray("custom_Jillian_Janson", "custom_Kendra_Sunderland")
+bonuses = {
+"attack": 20,
+"def_back": 0,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"custom_Jillian_Janson": {},
+"custom_Kendra_Sunderland": {}
+}
+deploy_order_index = 2

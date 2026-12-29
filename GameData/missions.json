@@ -1,0 +1,151 @@
+[
+	{
+		"background": "",
+		"battle_dialogues": [
+			{
+				"after_turn": 0,
+				"image": "",
+				"name": "mission_1_battle_dialog_1_name",
+				"photo": "",
+				"text": "mission_1_battle_dialog_1_text"
+			}
+		],
+		"campaign": "",
+		"campaign_title": "",
+		"description": "mission_1_description",
+		"dialogue_background": "",
+		"dialogues": [
+			{
+				"image": "",
+				"name": "mission_1_dialog_1_name",
+				"photo": "",
+				"text": "mission_1_dialog_1_text",
+				"where": ""
+			}
+		],
+		"enemies": [
+			"custom_Damion_Dayski",
+			"custom_Damion_Dayski"
+		],
+		"enemy_stats": {},
+		"id": "mission_1797124844_4914",
+		"locks_menu": [
+			"campaign",
+			"casino",
+			"casino_mode",
+			"start",
+			"shop",
+			"collection",
+			"player_room"
+		],
+		"music": "",
+		"order": 0,
+		"player_cards": [
+			"custom_Elsa_97756",
+			"custom_Sydney_Cole",
+			"custom_Rachel_James"
+		],
+		"requirement": "",
+		"reward_bbucks": 0,
+		"reward_card_count": 0,
+		"reward_card_id": "",
+		"reward_fragment_count": 0,
+		"reward_fragment_kind": "",
+		"reward_gold": 0,
+		"reward_material": 0,
+		"reward_modifier_count": 0,
+		"reward_modifier_kind": "",
+		"reward_pack_count": 0,
+		"reward_pack_rarity": -1,
+		"reward_silver": 0,
+		"rewards": [
+			{
+				"card_id": "custom_Ember_Stone",
+				"count": 1,
+				"type": "card"
+			},
+			{
+				"count": 1,
+				"kind": "attack",
+				"type": "modifier"
+			}
+		],
+		"skippable": true,
+		"title": "mission_1",
+		"use_dialogues": true
+	},
+	{
+		"background": "",
+		"battle_dialogues": [],
+		"campaign": "",
+		"campaign_title": "",
+		"description": "mission_2_description",
+		"dialogue_background": "",
+		"dialogues": [],
+		"enemies": [],
+		"enemy_stats": {},
+		"id": "mission_1797192574_9124",
+		"locks_menu": [],
+		"music": "",
+		"order": 0,
+		"player_cards": [],
+		"requirement": "",
+		"reward_bbucks": 0,
+		"reward_card_count": 0,
+		"reward_card_id": "",
+		"reward_fragment_count": 0,
+		"reward_fragment_kind": "",
+		"reward_gold": 0,
+		"reward_material": 0,
+		"reward_modifier_count": 0,
+		"reward_modifier_kind": "",
+		"reward_pack_count": 0,
+		"reward_pack_rarity": -1,
+		"reward_silver": 0,
+		"rewards": [],
+		"skippable": false,
+		"title": "mission_2",
+		"use_dialogues": false
+	},
+	{
+		"background": "",
+		"battle_dialogues": [],
+		"campaign": "1",
+		"campaign_title": "",
+		"description": "mission_3_description",
+		"dialogue_background": "",
+		"dialogues": [
+			{
+				"image": "",
+				"name": "",
+				"photo": "",
+				"text": "",
+				"where": ""
+			}
+		],
+		"enemies": [],
+		"enemy_stats": {},
+		"id": "mission_1797192606_4158",
+		"locks_menu": [],
+		"music": "",
+		"order": 2,
+		"player_cards": [],
+		"requirement": "",
+		"reward_bbucks": 0,
+		"reward_card_count": 0,
+		"reward_card_id": "",
+		"reward_fragment_count": 0,
+		"reward_fragment_kind": "",
+		"reward_gold": 0,
+		"reward_material": 0,
+		"reward_modifier_count": 0,
+		"reward_modifier_kind": "",
+		"reward_pack_count": 0,
+		"reward_pack_rarity": -1,
+		"reward_silver": 0,
+		"rewards": [],
+		"skippable": false,
+		"title": "mission_3",
+		"use_dialogues": true
+	}
+]

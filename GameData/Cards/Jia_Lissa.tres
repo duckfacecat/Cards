@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_m5glm"]
+
+[resource]
+script = ExtResource("1_m5glm")
+database_id = "custom_Jia_Lissa"
+title = "Jia Lissa"
+description = "Birthday:
+1996-09-01
+Height:
+166 cm (5 feet 5 inches)
+Weight:
+49 kg (108 lbs)"
+birthday = "1996"
+flag = "ru"
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+color = Color(0.5, 0.5, 0.6, 1)
+image_path = "res://assets/Pics/Cards/Jia1.png"
+card_traits = [7, 12]
+rarity = 2
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_def_back = 50
+level_3_card_traits = [5, 7, 12]
+level_3_traits_override = true
+level_3_color = Color(0.5, 0.5, 0.6, 1)

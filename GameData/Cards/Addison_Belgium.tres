@@ -1,0 +1,57 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_axsf8"]
+
+[resource]
+script = ExtResource("1_axsf8")
+database_id = "card_addison_belgium"
+title = "Addison Belgium"
+description = "Birthday:
+1995-01-11
+Height:
+170 cm (5 feet 7 inches)
+Weight:
+57 kg 125.66 lbs"
+birthday = "1995"
+flag = "us"
+traits_offset_x = -2.0
+identity_offset_x = 4.0
+identity_offset_y = -3.0
+flag_offset_x = 1.0
+attack = 17
+def_front = 52
+def_top = 52
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+typography_overrides = {
+"date": {
+"bold": false,
+"font_path": "",
+"font_size": 15
+},
+"title": {
+"bold": true,
+"font_path": "",
+"font_size": 9
+},
+"traits": {
+"bold": false,
+"font_path": "",
+"font_size": 15
+}
+}
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_identity_layout_override = true
+level_2_identity_reverse_order = true
+level_2_identity_offset_x = 4.0
+level_2_identity_offset_y = 132.0
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+design_variant = "silver"
+level_3_identity_layout_override = true
+level_3_identity_offset_x = 4.0
+level_3_identity_offset_y = -2.0
+level_3_color = Color(0.5, 0.5, 0.6, 1)
+metadata/price_v131 = true

@@ -1,0 +1,44 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_rk8cw"]
+
+[resource]
+script = ExtResource("1_rk8cw")
+database_id = "custom_Adriana_Chechik"
+title = "Adriana Chechik"
+description = "Birthday:
+1991-11-04
+Height:
+157 cm (5 feet 2 inches)
+Weight:
+50 kg (110 lbs)"
+birthday = "1991"
+flag = "us"
+identity_offset_x = 2.0
+identity_offset_y = -2.0
+birthday_offset_x = 2.0
+flag_offset_x = 2.0
+attack = 14
+def_front = 49
+def_top = 49
+def_back = 49
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+image_path = "res://assets/Pics/Cards/Adriana Chechik.png"
+card_traits = [5, 6, 7, 9, 10, 11, 12, 16]
+rarity = 2
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_identity_offset_x = 2.0
+level_2_identity_offset_y = -2.0
+level_2_birthday_offset_x = 2.0
+level_2_flag_offset_x = 2.0
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+design_variant = "custom_1796849121_7309"
+level_3_identity_offset_x = 2.0
+level_3_identity_offset_y = -2.0
+level_3_birthday_offset_x = 2.0
+level_3_flag_offset_x = 2.0
+level_3_color = Color(0.5, 0.5, 0.6, 1)

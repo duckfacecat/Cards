@@ -1,0 +1,34 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_gx1py"]
+
+[resource]
+script = ExtResource("1_gx1py")
+database_id = "custom_Alli_Rae"
+title = "Alli Rae"
+description = "Birthday:
+1995-05-25
+Height:
+168 cm (5 feet 6 inches)
+Weight:
+52 kg (115 lbs)"
+birthday = "1995"
+flag = "us"
+identity_offset_x = -5.0
+identity_offset_y = 5.0
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 5
+image_path = "res://assets/Pics/Cards/Ally2.png"
+card_traits = [12, 18]
+rarity = 1
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_identity_offset_x = -5.0
+level_2_identity_offset_y = 5.0
+design_variant = "ivory"
+level_3_identity_offset_x = -5.0
+level_3_identity_offset_y = 5.0

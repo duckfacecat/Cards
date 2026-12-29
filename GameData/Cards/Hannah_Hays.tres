@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_f81hl"]
+
+[resource]
+script = ExtResource("1_f81hl")
+database_id = "card_hannah_hays"
+title = "Hannah Hays"
+description = "Birthday:
+1998-09-13
+Height:
+157 cm (5 feet 2 inches)
+Weight:
+45 kg (99 lbs)"
+birthday = "1998"
+flag = "us"
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+card_traits = [18, 20]
+rarity = 1
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+design_variant = "custom_1796848850_5945"
+level_3_color = Color(0.5, 0.5, 0.6, 1)

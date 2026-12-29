@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_b4yqi"]
+
+[resource]
+script = ExtResource("1_b4yqi")
+database_id = "card_cassie_bender"
+title = "Cassie Bender"
+description = "Birthday:
+1988-07-26
+Height:
+160 cm (5' 2'' height)"
+birthday = "1988"
+flag = "us"
+attack = 17
+def_front = 52
+def_top = 52
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+card_traits = [17]
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_color = Color(0.5, 0.5, 0.6, 1)

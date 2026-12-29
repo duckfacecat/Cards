@@ -1,0 +1,11 @@
+root = true
+
+[*.gd]
+indent_style = tab
+indent_size = tab
+
+[*.tscn]
+indent_style = tab
+
+[*.tres]
+indent_style = tab

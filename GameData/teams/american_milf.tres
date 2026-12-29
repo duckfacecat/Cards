@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_8duox"]
+
+[resource]
+script = ExtResource("1_8duox")
+team_id = "american_milf"
+title = "American Milf"
+priority = 1
+player_deploy_card_id = "custom_11"
+member_card_ids = PackedStringArray("custom_Brandi_Love", "custom_Maitland_Ward", "custom_Phoenix_Marie", "custom_Elsa_95958")
+bonuses = {
+"attack": 20,
+"def_back": 20,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"custom_Brandi_Love": {
+"level_1": "res://assets/Pics/Cards/Teams/American Milfs/Brandy1.png"
+},
+"custom_Elsa_95958": {
+"level_1": "res://assets/Pics/Cards/Teams/American Milfs/Serenity Cox1.png"
+},
+"custom_Maitland_Ward": {
+"level_1": "res://assets/Pics/Cards/Teams/American Milfs/Maitland Ward1.png"
+},
+"custom_Phoenix_Marie": {
+"level_1": "res://assets/Pics/Cards/Teams/American Milfs/Phoenix Marie1.png"
+}
+}
+deploy_order_index = 3

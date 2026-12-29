@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_6dqk3"]
+
+[resource]
+script = ExtResource("1_6dqk3")
+database_id = "card_keira_nicole"
+title = "Keira Nicole"
+description = "Birthday:
+1996-10-30
+Height:
+175 cm (5 feet 9 inches)
+Weight:
+57 kg (126 lbs)"
+birthday = "1996"
+flag = "us"
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+design_variant = "silver"
+level_3_color = Color(0.5, 0.5, 0.6, 1)

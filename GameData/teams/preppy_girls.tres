@@ -1,0 +1,50 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_bmo5s"]
+
+[resource]
+script = ExtResource("1_bmo5s")
+team_id = "preppy_girls"
+title = "Preppy Girls"
+priority = 0
+member_card_ids = PackedStringArray("custom_Rachel_James", "custom_Elsa_97756", "custom_Sydney_Cole")
+bonuses = {
+"attack": 20,
+"def_back": 0,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"custom_Elsa_97756": {
+"death": "res://assets/Pics/Cards/Teams/Preppy girls/ElsaD.png",
+"level_1": "res://assets/Pics/Cards/Teams/Preppy girls/Elsa1.png",
+"level_2": "res://assets/Pics/Cards/Teams/Preppy girls/Elsa2.png",
+"level_3": "res://assets/Pics/Cards/Teams/Preppy girls/Elsa3.png"
+},
+"custom_Rachel_James": {
+"death": "res://assets/Pics/Cards/Teams/Preppy girls/RachelD.png",
+"level_1": "res://assets/Pics/Cards/Teams/Preppy girls/Rachel1.png",
+"level_2": "res://assets/Pics/Cards/Teams/Preppy girls/Rachel2.png",
+"level_3": "res://assets/Pics/Cards/Teams/Preppy girls/Rachel3.png"
+},
+"custom_Sydney_Cole": {
+"death": "res://assets/Pics/Cards/Teams/Preppy girls/SydneyD.png",
+"level_1": "res://assets/Pics/Cards/Teams/Preppy girls/Sydney1.png",
+"level_2": "res://assets/Pics/Cards/Teams/Preppy girls/Sydney2.png",
+"level_3": "res://assets/Pics/Cards/Teams/Preppy girls/Sydney3.png"
+}
+}
+deploy_order_index = 2
+member_perks = {
+"custom_Elsa_97756": {
+"enabled": false
+},
+"custom_Rachel_James": {
+"enabled": true,
+"traits": [8]
+},
+"custom_Sydney_Cole": {
+"enabled": false
+}
+}

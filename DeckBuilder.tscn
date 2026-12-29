@@ -1,0 +1,10 @@
+[gd_scene format=3 uid="uid://4c7kyeaquewd"]
+
+[ext_resource type="Script" uid="uid://dfnhv3beat5oe" path="res://DeckBuilder.gd" id="1_i550k"]
+
+[node name="DeckBuilder" type="Control" unique_id=1905313139]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 40.0
+offset_bottom = 40.0
+script = ExtResource("1_i550k")

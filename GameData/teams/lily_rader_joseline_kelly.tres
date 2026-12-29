@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_q3glb"]
+
+[resource]
+script = ExtResource("1_q3glb")
+team_id = "lily_rader_joseline_kelly"
+title = "Lily Rader Joseline Kelly"
+priority = 15
+member_card_ids = PackedStringArray("card_joseline_kelly", "custom_Lily_Rader")
+bonuses = {
+"attack": 20,
+"def_back": 0,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"card_joseline_kelly": {},
+"custom_Lily_Rader": {}
+}

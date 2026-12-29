@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_pj8hb"]
+
+[resource]
+script = ExtResource("1_pj8hb")
+database_id = "card_bree_daniels"
+title = "Bree Daniels"
+description = ""
+short_description = "Birthday:1991-11-18Height:170 cm (5 feet 7 inches)Weight:51 kg (112 lbs)"
+flag = "us"
+attack = 18
+def_front = 50
+def_top = 50
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+card_traits = [7, 12]
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_color = Color(0.5, 0.5, 0.6, 1)

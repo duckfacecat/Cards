@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="TeamData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/TeamData.gd" id="1_laidq"]
+
+[resource]
+script = ExtResource("1_laidq")
+team_id = "carter_cruise,_riley_reid"
+title = "Carter Cruise, Riley Reid"
+priority = 21
+member_card_ids = PackedStringArray("card_carter_cruise", "custom_RIley Reid_137872")
+bonuses = {
+"attack": 20,
+"def_back": 20,
+"def_front": 20,
+"def_top": 20,
+"defense": 0
+}
+alternate_covers = {
+"card_carter_cruise": {},
+"custom_RIley Reid_137872": {}
+}
+deploy_order_index = 0

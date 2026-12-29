@@ -1,0 +1,63 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_7otpw"]
+
+[resource]
+script = ExtResource("1_7otpw")
+database_id = "custom_Capri_Cavanni"
+title = "Capri Cavanni"
+description = "Birthday:
+1982 05 14
+Height:
+160 cm (5 feet 3 inches)
+Weight:
+48 kg (106 lbs)"
+birthday = "1982"
+flag = "ca"
+traits_offset_x = 4.0
+traits_offset_y = 156.0
+identity_offset_y = 1.0
+birthday_offset_x = 4.0
+flag_offset_x = 3.0
+attack = 13
+def_front = 59
+def_top = 59
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+image_path = "res://assets/Pics/Cards/Capri Cavanni 1.png"
+card_traits = [7, 19]
+rarity = 1
+visual_theme = {
+"ability_background": Color(0.055, 0.06, 0.07, 1),
+"ability_frame": Color(0.88, 0.72, 0.38, 1),
+"ability_text": Color(1, 0.93, 0.76, 1),
+"attack_background": Color(0.055, 0.06, 0.07, 1),
+"attack_frame": Color(0.88, 0.72, 0.38, 1),
+"attack_text": Color(1, 0.93, 0.76, 1),
+"attack_text_outline": Color(0.025, 0.02, 0.014, 1),
+"card_text": Color(1, 0.91, 0.66, 1),
+"card_text_outline": Color(0.018, 0.016, 0.014, 1),
+"connected_defense_background": Color(0.88, 0.72, 0.38, 1),
+"connected_defense_frame": Color(0.96, 0.95, 0.91, 1),
+"connected_defense_text": Color(0.96, 0.95, 0.91, 1),
+"connected_defense_text_outline": Color(0.025, 0.02, 0.014, 1),
+"defense_background": Color(0.96, 0.95, 0.91, 1),
+"defense_button_background": Color(0.055, 0.06, 0.07, 1),
+"defense_button_frame": Color(0.88, 0.72, 0.38, 1),
+"defense_button_text": Color(1, 0.93, 0.76, 1),
+"defense_frame": Color(0.88, 0.72, 0.38, 1),
+"defense_text": Color(0.88, 0.65, 0.22, 1),
+"defense_text_outline": Color(0.025, 0.02, 0.014, 1),
+"xp_fill": Color(0.88, 0.72, 0.38, 1),
+"xp_track": Color(0.08, 0.08, 0.08, 1)
+}
+xp_to_level_3 = 1
+level_2_identity_offset_y = 1.0
+level_2_birthday_offset_x = 4.0
+level_2_flag_offset_x = 3.0
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_identity_offset_y = 1.0
+level_3_birthday_offset_x = 4.0
+level_3_flag_offset_x = 3.0
+level_3_color = Color(0.5, 0.5, 0.6, 1)

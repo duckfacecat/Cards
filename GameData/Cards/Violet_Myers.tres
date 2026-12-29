@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_4lbqa"]
+
+[resource]
+script = ExtResource("1_4lbqa")
+database_id = "custom_Violet_Myers"
+title = "Violet Myers"
+description = "Birthday:
+1997-02-24
+Height:
+161 cm (5 feet 3 inches)
+Weight:
+65 kg (143 lbs)"
+birthday = "1997"
+flag = "us"
+attack = 16
+def_front = 46
+def_top = 46
+def_back = 46
+cost = 2
+price = 21
+color = Color(0.5, 0.5, 0.6, 1)
+image_path = "res://assets/Pics/Cards/Violet Myers.png"
+card_traits = [5, 7, 9, 10, 11, 12, 16, 19]
+rarity = 2
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+level_3_color = Color(0.5, 0.5, 0.6, 1)
+metadata/price_v131 = true

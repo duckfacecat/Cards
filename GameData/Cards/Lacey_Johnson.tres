@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="CardData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/CardData.gd" id="1_dx46n"]
+
+[resource]
+script = ExtResource("1_dx46n")
+database_id = "card_lacey_johnson"
+title = "Lacey Johnson"
+description = "Birthday:
+1995-02-03
+Height:
+175 cm (5 feet 9 inches)
+Weight:
+61 kg (135 lbs)"
+birthday = "1995"
+flag = "us"
+attack = 14
+def_front = 57
+def_top = 57
+cost = 1
+price = 5
+color = Color(0.5, 0.5, 0.6, 1)
+card_traits = [13]
+custom_colors_enabled = false
+metallic_mode = 1
+xp_to_level_3 = 1
+level_2_color = Color(0.5, 0.5, 0.6, 1)
+design_variant = "silver"
+level_3_color = Color(0.5, 0.5, 0.6, 1)
