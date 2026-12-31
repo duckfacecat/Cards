@@ -14,9 +14,9 @@ Weight:
 50 kg (110 lbs)"
 birthday = "1990"
 flag = "it"
-attack = 18
-def_front = 50
-def_top = 50
+attack = 16
+def_front = 53
+def_top = 53
 cost = 1
 price = 5
 color = Color(0.5, 0.5, 0.6, 1)
@@ -47,10 +47,13 @@ visual_theme = {
 "xp_track": Color(0.08, 0.08, 0.08, 1)
 }
 xp_to_level_3 = 1
+level_3_attack = 16
+level_3_def_front = 46
+level_3_def_top = 46
 level_2_card_traits = [7, 8, 12]
 level_2_traits_override = true
 level_2_color = Color(0.5, 0.5, 0.6, 1)
-level_3_def_back = 50
+level_3_def_back = 46
 level_3_card_traits = [5, 7, 8, 12]
 level_3_traits_override = true
 level_3_color = Color(0.5, 0.5, 0.6, 1)

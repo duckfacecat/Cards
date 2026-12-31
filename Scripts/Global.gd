@@ -1,3 +1,4 @@
+# v180: ПРОИЗВОДИТЕЛЬНОСТЬ (аудит «тяжёлых мест»): 1) «БИТА ЛИ КАРТИНКА» (_shop_picture_blank) — попиксельный скан ОДИН РАЗ на текстуру, вердикт кэшируется по текстуре: раньше проверка повторялась при КАЖДОЙ перерисовке фишки/сейфа/значка забега (2 GPU-readback + до 9216 get_pixel на иконку 96×96, _draw → load_shop_picture + shop_picture_blank); 2) _load_picture_file — попадание в кэш больше не пересканирует картинку, mtime файла читается через кэш на 3 с (CardDatabase.cached_cover_mtime, как обложки v147): было 3 stat-обращения к диску на каждую перерисовку фишки, стало 1.
 # v171: ПРОКАЧКА ПРОГРЕССИИ — ТОЛЬКО ВНЕ ЗАБЕГА: заработанные в активном
 # забеге фишки (победы раундов, классовые бонусы, кражи) копятся в
 # ОТЛОЖЕННОМ счёте (casino_progression_pending, пишется в сейв) и
@@ -282,17 +283,22 @@ var battle_player_deck_override: Array[CardData] = []
 # (правила боя). Кампания/забег/казино ставят свои флаги и режим не смотрят.
 var battle_mode: String = "standard"
 # v179: ПАРАМЕТРЫ режимов — один источник для DeckBuilder.gd и Battle.gd.
+# v181: обычный бой — МЕНЬШЕ карт у врага, но СИЛЬНЕЕ (6 → 4; множители к атаке
+# и HP врагов); выживание — КОРОЧЕ колода игрока (10 → 6, рука 6 → 5). 1.0 у
+# множителя = сила врагов как в v179.
 # Меняйте числа здесь: выбор карт и бой пересчитаются сами.
 const STANDARD_BATTLE := {
 	"deck_max": 10,          # максимум карт в колоде (было 20)
 	"hand_size": 6,          # рука игрока в начале хода (было 8)
-	"enemy_cards": 6,        # всего карт у противника (были все карты врага)
-	"enemy_start_hand": 3,   # карт у противника на старте (было 4)
-	"enemy_hand_max": 4,     # до скольких карт враг добирает (было 5)
+	"enemy_cards": 4,        # всего карт у противника (v179: 6; v181: 4 — меньше, но сильнее)
+	"enemy_start_hand": 2,   # карт у противника на старте (v179: 3; v181: 2)
+	"enemy_hand_max": 3,      # до скольких карт враг добирает за ход (v179: 4; v181: 3)
+	"enemy_attack_mult": 1.3, # v181: атака карт врага × (1.0 = как в v179)
+	"enemy_hp_mult": 1.4,     # v181: HP карт врага ×
 }
 const SURVIVAL_BATTLE := {
-	"deck_max": 10,                    # колода игрока — конечна
-	"hand_size": 6,                    # рука игрока
+	"deck_max": 6,                     # колода игрока — конечна (v179: 10; v181: 6 — короче и сложнее)
+	"hand_size": 5,                    # рука игрока (v179: 6; v181: 5)
 	"turns_per_phase": 5,              # ходов противника в одной фазе
 	"max_cards_per_turn": 6,           # потолок карт за ход (9 слотов стола)
 	"enemy_stat_mult_per_phase": 0.10, # +10% атака/HP врагов за каждую фазу после 1-й
@@ -305,6 +311,135 @@ const SURVIVAL_BATTLE := {
 	"pack_phase_silver": 5,            # с какой фазы — серебряный пак
 	"pack_phase_gold": 7,              # с какой фазы — золотой пак
 }
+
+# v181: МЕТКИ УБИЙСТВ — эффект при смерти карты противника. Часть карт врага
+# выходит на стол с МЕТКОЙ: пока метка активна (turns ходов игрока), убийство
+# этой карты срабатывает эффект — полезный игроку или вредный. На карте метка
+# видна как цветная рамка с подсветкой и значок с числом оставшихся ходов
+# (зелёно-золотая — польза, красно-фиолетовая — вред). Меняется только здесь.
+const KILL_BONUS := {
+	"turns": 3,                  # сколько ходов игрока живёт метка (погасла — эффект не сработает)
+	# шанс, что вышедшая карта врага получит метку (0.0 = меток в режиме нет):
+	"chance_standard": 0.45,     #   обычный бой
+	"chance_survival": 0.5,      #   выживание (+ chance_survival_per_phase × (фаза − 1))
+	"chance_survival_per_phase": 0.05,
+	"chance_run": 0.35,          #   забег (Casino.gd; миссии кампании и ставки — без меток)
+	"positive_share": 0.55,      # доля ПОЛЕЗНЫХ меток среди выпавших
+	"survival_negative_per_phase": 0.04,  # в выживании доля пользы падает на это за каждую фазу после 1-й
+	# эффекты: weight — относительный шанс выпадения; остальные ключи — сила эффекта
+	"effects": {
+		# --- польза игроку ---
+		"heal_killer":       {"weight": 3, "percent": 30},  # зоны убившей карты +30% своего максимума, грязь снята
+		"attack_up":         {"weight": 3, "amount": 3},    # убившей карте +3 атаки до конца боя
+		"heal_all":          {"weight": 3, "amount": 8},     # каждой своей карте на столе +8 к каждой зоне
+		"stun_enemies":      {"weight": 2, "turns": 1},      # остальные враги на столе пропускают следующий ход
+		"kill_random_enemy": {"weight": 1},                  # погибает случайный другой враг на столе
+		"damage_all_enemies": {"weight": 2, "amount": 12},   # 12 урона всем остальным врагам на столе
+		# --- вред игроку ---
+		"dirty_killer":      {"weight": 4},                  # все зоны убившей карты загрязнены
+		"stun_killer":       {"weight": 3, "turns": 1},     # убившая карта в стане: пропускает следующую контратаку и не связывается
+		"damage_all_players": {"weight": 3, "amount": 8},    # 8 урона каждой своей карте на столе
+	},
+}
+
+# v181: класс метки (true = польза игроку, false = вред) по ключу эффекта.
+const KILL_BONUS_POSITIVE := {
+	"heal_killer": true, "attack_up": true, "heal_all": true,
+	"stun_enemies": true, "kill_random_enemy": true, "damage_all_enemies": true,
+	"dirty_killer": false, "stun_killer": false, "damage_all_players": false,
+}
+
+# v181: СОХРАНЁННОЕ ВЫЖИВАНИЕ — снимок боя на момент выхода в меню. Не пусто —
+# пункт «ВЫЖИВАНИЕ» предлагает продолжить с того же хода (Battle.gd восстанавливает
+# стол, руку, колоду и фазу). Хранится в профиле (переживает перезапуск игры).
+var survival_save: Dictionary = {}
+
+# v181: НАГРАДА ЗА ВЫЖИВАНИЕ — одна формула для трёх мест: экран результата
+# боя, завершение «в любой момент» и пункт меню (Battle.gd / MainMenu.gd).
+# B$ = за ход × прожито ходов + за фазу × (фаза − 1); материя — то же со своими
+# коэффициентами; пак — за достигнутую фазу (обычный с 3-й, серебряный с 5-й,
+# золотой с 7-й). Все числа — SURVIVAL_BATTLE.
+func survival_reward_breakdown(turns: int, phase: int) -> Dictionary:
+	var params: Dictionary = SURVIVAL_BATTLE
+	var safe_turns := maxi(0, turns)
+	var phase_bonus := maxi(0, phase - 1)
+	var bbucks := int(params.get("reward_bbucks_per_turn", 8)) * safe_turns + int(params.get("reward_bbucks_per_phase", 25)) * phase_bonus
+	var material := int(params.get("reward_material_per_turn", 1)) * safe_turns + int(params.get("reward_material_per_phase", 3)) * phase_bonus
+	var pack_rarity := -1
+	if phase >= int(params.get("pack_phase_gold", 7)):
+		pack_rarity = 2
+	elif phase >= int(params.get("pack_phase_silver", 5)):
+		pack_rarity = 1
+	elif phase >= int(params.get("pack_phase_common", 3)):
+		pack_rarity = 0
+	return {"turns": safe_turns, "phase": maxi(1, phase), "bbucks": bbucks, "material": material, "pack_rarity": pack_rarity}
+
+# v181: начислить награду выживания. dead_count > 0 — как при поражении,
+# выдаётся фрагмент случайной карты. Возвращает словарь того же вида, что
+# _grant_battle_rewards (его ждёт блок наград на экране результата).
+func grant_survival_rewards(turns: int, phase: int, dead_count: int) -> Dictionary:
+	var breakdown := survival_reward_breakdown(turns, phase)
+	var bbucks := int(breakdown.get("bbucks", 0))
+	var material := int(breakdown.get("material", 0))
+	var pack_rarity := int(breakdown.get("pack_rarity", -1))
+	if bbucks > 0:
+		add_player_bbucks(bbucks)
+	if material > 0:
+		add_player_material(material)
+	if pack_rarity >= 0:
+		add_player_pack(pack_rarity, 1)
+	var fragment_card: CardData = null
+	var fragment_total := 0
+	if dead_count > 0:
+		var fragment_result: Dictionary = award_defeat_fragment()
+		if bool(fragment_result.get("awarded", false)):
+			fragment_card = fragment_result.get("card") as CardData
+			fragment_total = maxi(1, int(fragment_result.get("fragments", 1)))
+	return {
+		"dead_count": 0,
+		"dead_bbucks": 0,
+		"dead_matter": 0,
+		"alive_count": 0,
+		"alive_bbucks": 0,
+		"alive_matter": 0,
+		"total_bbucks": bbucks,
+		"total_matter": material,
+		"pack": false,
+		"buck_boost": false,
+		"fragment_card": fragment_card,
+		"fragments": fragment_total,
+		"mission_rewards": [],
+		"survival": breakdown,
+	}
+
+# v181: СОХРАНЁННОЕ ВЫЖИВАНИЕ — снимок боя (Battle.gd _survival_capture_snapshot).
+# snapshot пуст → сохранение стирается (бой закончен). Запись в профиль сразу:
+# продолжение переживает и выход в меню, и перезапуск игры.
+func save_survival_snapshot(snapshot: Dictionary) -> void:
+	survival_save = snapshot.duplicate(true) if not snapshot.is_empty() else {}
+	save_player_profile()
+
+func has_survival_save() -> bool:
+	return not survival_save.is_empty()
+
+# v181: строка «ход N · фаза P» для меню и подсказок.
+func survival_save_summary() -> String:
+	if not has_survival_save():
+		return ""
+	return LocX.t("survival_save_summary_d_d") % [int(survival_save.get("turn", 0)), int(survival_save.get("phase", 1))]
+
+# v181: забрать снимок для продолжения (Global-копия снимается: бой,
+# который не стал восстанавливаться, не оставит «висящего» сохранения).
+func take_survival_snapshot() -> Dictionary:
+	var snapshot: Dictionary = survival_save.duplicate(true) if survival_save is Dictionary else {}
+	survival_save = {}
+	return snapshot
+
+func clear_survival_save() -> void:
+	if survival_save.is_empty():
+		return
+	survival_save = {}
+	save_player_profile()
 
 # v165: ПРОГРЕССИЯ ЗАБЕГА — постоянные улучшения режима больше НЕ покупаются
 # за ресурсы: уровни открываются автоматически за ФИШКИ, ЗАРАБОТАННЫЕ в
@@ -506,7 +641,47 @@ const SHOP_PICTURE_EXTS := ["png", "jpg", "jpeg", "webp", "bmp"]
 # изображение распаковывается перед проверкой; мелкие картинки (иконки
 # магазина 96×96) проверяются ПОПИКСЕЛЬНО; файл читается напрямую (см.
 # load_shop_picture ниже).
+# v180: ВЕРДИКТ «БИТА ЛИ КАРТИНКА» КЭШИРУЕТСЯ ПО ТЕКСТУРЕ. Текстура после
+# создания не меняется, а скан повторялся при каждом обращении: _draw() фишки
+# и сейфа в забеге делал ДВЕ проверки на перерисовку (load_shop_picture сверял
+# кэш, публичный shop_picture_blank — ещё раз), каждая — GPU-readback (get_image)
+# и до 9216 get_pixel на иконку 96×96. Теперь скан один раз на текстуру, дальше —
+# поиск по словарю. Слабая ссылка не удерживает текстуру; мёртвые записи
+# убираются при переполнении кэша.
+var _shop_picture_blank_cache: Dictionary = {}
+const SHOP_PICTURE_BLANK_CACHE_MAX: int = 128
+
 func _shop_picture_blank(texture: Texture2D) -> bool:
+	if texture == null:
+		return true
+	var cache_id := texture.get_instance_id()
+	var cached: Variant = _shop_picture_blank_cache.get(cache_id, null)
+	if cached is Array:
+		var cached_ref: WeakRef = cached[0]
+		var cached_object: Object = cached_ref.get_ref() if cached_ref != null else null
+		if cached_object == texture:
+			return bool(cached[1])
+	var verdict := _shop_picture_blank_scan(texture)
+	if _shop_picture_blank_cache.size() >= SHOP_PICTURE_BLANK_CACHE_MAX:
+		_prune_shop_picture_blank_cache()
+	_shop_picture_blank_cache[cache_id] = [weakref(texture), verdict]
+	return verdict
+
+func _prune_shop_picture_blank_cache() -> void:
+	var dead_keys: Array = []
+	for cache_key in _shop_picture_blank_cache.keys():
+		var record: Variant = _shop_picture_blank_cache[cache_key]
+		if record is Array:
+			var record_ref: WeakRef = record[0]
+			var record_object: Object = record_ref.get_ref() if record_ref != null else null
+			if record_object != null:
+				continue
+		dead_keys.append(cache_key)
+	for dead_key in dead_keys:
+		_shop_picture_blank_cache.erase(dead_key)
+
+func _shop_picture_blank_scan(texture: Texture2D) -> bool:
+	# Сам скан (правила v94/v98/v100 без изменений) — вызывается один раз на текстуру.
 	if texture == null:
 		return true
 	if texture.get_width() <= 0 or texture.get_height() <= 0:
@@ -570,13 +745,16 @@ func shop_picture_blank(texture: Texture2D) -> bool:
 # экспорте чтение не удастся — load_shop_picture возьмёт импортированную
 # текстуру через ResourceLoader (ветка 3).
 func _load_picture_file(path: String) -> Texture2D:
-	var file_mtime := 0
-	if FileAccess.file_exists(path):
-		file_mtime = int(FileAccess.get_modified_time(path))
+	# v180: mtime файла — через кэш CardDatabase.cached_cover_mtime (TTL 3 с, как у
+	# обложек v147): _draw() фишек вызывал эту функцию на КАЖДУЮ перерисовку и делал
+	# 3 stat-обращения к диску. Заменённый снаружи файл подхватывается в течение 3 с.
+	var file_mtime := CardDatabase.cached_cover_mtime(path)
 	var cached: Variant = _shop_picture_cache.get(path, null)
 	if cached is Dictionary and int(cached.get("mtime", -1)) == file_mtime:
+		# v180: текстура попадает в кэш ТОЛЬКО после проверки «не бита» — повторный
+		# попиксельный скан (и GPU-readback) при попадании в кэш не нужен.
 		var cached_texture: Texture2D = cached.get("texture")
-		if cached_texture != null and not _shop_picture_blank(cached_texture):
+		if cached_texture != null:
 			return cached_texture
 	var read_path := path
 	if read_path.begins_with("res://"):
@@ -2415,6 +2593,7 @@ func load_player_profile() -> void:
 				owned_card_counts.clear()
 				card_fragments.clear()
 				player_packs.clear()
+				survival_save = {}   # v181
 				casino_last_run_deck.clear()
 				if config.load(path) == OK:
 								# Миграция: прежнее «золото» стало B-баксами. Если в профиле ещё
@@ -2450,6 +2629,9 @@ func load_player_profile() -> void:
 										var deck_id_str := str(deck_id_value).strip_edges()
 										if not deck_id_str.is_empty():
 											casino_last_run_deck.append(deck_id_str)
+								# v181: СОХРАНЁННОЕ ВЫЖИВАНИЕ — снимок боя (продолжение с того же хода).
+								var saved_survival: Variant = config.get_value("profile", "survival_save", {})
+								survival_save = saved_survival if saved_survival is Dictionary else {}
 								# v37: уровневые копии (если файл уже сохранён новой версией).
 								_level_copies_ready = false
 								card_level_copies.clear()
@@ -2604,6 +2786,8 @@ func save_player_profile() -> Error:
 				config.set_value("casino_meta", "progression_pending", casino_progression_pending)
 				# v161: последняя использованная колода забега.
 				config.set_value("casino_meta", "last_run_deck", casino_last_run_deck)
+				# v181: сохранённое выживание (снимок боя) — вместе с профилем.
+				config.set_value("profile", "survival_save", survival_save)
 				return config.save(_game_data_file("player_profile.cfg"))
 
 func get_owned_card_count(card: CardData) -> int:

@@ -14,9 +14,9 @@ Weight:
 50 kg (110 lbs)"
 birthday = "1990"
 flag = "es"
-attack = 13
+attack = 14
 def_front = 59
-def_top = 59
+def_top = 55
 cost = 1
 price = 5
 image_path = "res://assets/Pics/Cards/Amarna Miller1.png"

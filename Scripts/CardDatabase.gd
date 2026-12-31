@@ -1,3 +1,4 @@
+# v180: ПРОИЗВОДИТЕЛЬНОСТЬ (аудит): 1) КЭШ STAT-ВЫЗОВОВ ПАПОК (TTL 3 с) — get_card_cover_directory и _list_cover_images на КАЖДЫЙ вызов заново спрашивали у диска «существует ли папка» и «её mtime» (DirAccess.open с v69 уже нет, но по 2 stat на вызов остались; поиск картинок атаки — до 30 обращений, 0,29 мс); 2) load_cover_texture — mtime файла через кэш v147 (минус 2 stat на каждый запрос текстуры); 3) ФОНОВЫЙ ПРОГРЕВ КАРТИНОК АТАК (prime_attack_images_warmup) — картинка атаки расшифровывалась синхронно НА ГЛАВНОМ ПОТОКЕ В МОМЕНТ УДАРА, теперь греется фоновым потоком с старта боя.
 # v149: НОВЫЙ ХЕЛПЕР texture_with_mipmaps_always — МИПМАПЫ БЕЗ ПОРОГА 512/768 (отзыв №3: «для модификаторов тоже мипмапы нужны»): значки модификаторов ~256px показываются в 30-128px — порог v146 их пропускал, а уменьшение «звенело». Используется значками модификаторов (кабинет, магазин, награды боя). Логика — как у texture_with_mipmaps.
 # v146: (отзыв №6) МИПМАПЫ для крупных обложек в ОБОИХ местах создания текстур (прямой кэш load_cover_texture и фоновый прогрев poll_collection_cover_warmup): шире 512 / выше 768 — плавное уменьшение до размера карты, текст на фоне не «слишком резкий».
 # v83: СКРЫТИЕ КАРТИНОК КАРТ — статический флаг card_art_hidden (синхронизируется из Global): load_cover_texture возвращает SVG-заглушку вместо обложки (кроме рубашки карты, паков и картинок атак — им передан hide_allowed=false).
@@ -927,6 +928,37 @@ static func get_card_cover_folder_names(card: CardData) -> Array[String]:
 	# не используется (поведение как раньше).
 static var _cover_directory_cache: Dictionary = {}
 
+# v180: КЭШ STAT-ВЫЗОВОВ ПАПОК (TTL 3 с) — для кэша найденной папки обложек
+# (get_card_cover_directory) и кэша листингов (_list_cover_images). Сами кэши
+# v69 работают, но КАЖДЫЙ вызов заново спрашивал у файловой системы «существует
+# ли папка» и «её mtime» — 2 stat на вызов и ещё 2 на каждый листинг. При
+# синхронизации кабинета и на каждый удар (get_card_attack_image_paths — до 30
+# листингов) это сотни обращений к диску за кадр; на HDD и с антивирусом — пики.
+# Теперь папка опрашивается не чаще раза в DIR_STAT_TTL_MSEC (как mtime файлов
+# в v147). Собственные записи игры (сохранение, переименование, перенос обложек)
+# сбрасывают кэш через invalidate_cover_listing_caches — видны сразу; файлы,
+# добавленные снаружи (проводник), — в течение 3 секунд.
+static var _dir_stat_cache: Dictionary = {}
+const DIR_STAT_TTL_MSEC: int = 3000
+
+static func _cached_dir_stat(os_path: String) -> Array:
+	# Запись кэша [mtime: int, exists: bool, probed_at: int] — ТОЛЬКО для чтения.
+	# mtime = 0, если папки нет или время узнать нельзя (как без кэша).
+	var now := Time.get_ticks_msec()
+	var cached: Variant = _dir_stat_cache.get(os_path, null)
+	if cached is Array:
+		var age := now - int(cached[2])
+		if age >= 0 and age < DIR_STAT_TTL_MSEC:
+			return cached
+	var exists := DirAccess.dir_exists_absolute(os_path)
+	var mtime := 0
+	if exists:
+		var raw_mtime := FileAccess.get_modified_time(os_path)
+		mtime = raw_mtime if raw_mtime > 0 else 0
+	var record := [mtime, exists, now]
+	_dir_stat_cache[os_path] = record
+	return record
+
 static func get_card_cover_directory(card: CardData) -> String:
 	if card == null:
 		return ""
@@ -935,9 +967,9 @@ static func get_card_cover_directory(card: CardData) -> String:
 	var root_mtime := 0
 	if not cache_key.is_empty():
 		var root_os_path := _os_path_for(CARD_COVERS_DIRECTORY)
-		if DirAccess.dir_exists_absolute(root_os_path):
-			var raw_root_mtime := FileAccess.get_modified_time(root_os_path)
-			root_mtime = raw_root_mtime if raw_root_mtime > 0 else 0
+		# v180: существование и mtime корня — через кэш stat-вызовов папок.
+		var root_stat := _cached_dir_stat(root_os_path)
+		root_mtime = int(root_stat[0]) if bool(root_stat[1]) else 0
 	if root_mtime > 0:
 		var cached_entry: Variant = _cover_directory_cache.get(cache_key)
 		if cached_entry is Dictionary:
@@ -1005,11 +1037,13 @@ static var _cover_listing_cache: Dictionary = {}
 static func _list_cover_images(directory_path: String) -> Array[String]:
 	var key := str(directory_path)
 	var os_path := _os_path_for(directory_path)
-	var os_exists := os_path != directory_path and DirAccess.dir_exists_absolute(os_path)
+	# v180: существование и mtime папки — через кэш stat-вызовов (TTL 3 с).
+	var os_exists := false
 	var os_mtime := 0
-	if os_exists:
-		var raw_os_mtime := FileAccess.get_modified_time(os_path)
-		os_mtime = raw_os_mtime if raw_os_mtime > 0 else 0
+	if os_path != directory_path:
+		var os_stat := _cached_dir_stat(os_path)
+		os_exists = bool(os_stat[1])
+		os_mtime = int(os_stat[0]) if os_exists else 0
 	var cacheable := os_mtime > 0 or not os_exists
 	var cached_entry: Variant = _cover_listing_cache.get(key)
 	if cacheable and cached_entry is Dictionary:
@@ -1033,6 +1067,8 @@ static func invalidate_cover_listing_caches() -> void:
 	_cover_directory_cache.clear()
 	# v147: кэш mtime обложек тоже устарел (файлы менялись).
 	_cover_mtime_cache.clear()
+	# v180: существование и mtime папок тоже пересмотреть заново.
+	_dir_stat_cache.clear()
 
 static func _list_cover_images_uncached(directory_path: String) -> Array[String]:
 	# v66: папка читается ИЗ ДВУХ МЕСТ — диск рядом с exe (свежие файлы,
@@ -1164,7 +1200,9 @@ static func load_cover_texture(image_path: String, hide_allowed: bool = true) ->
 	# заменённая под ТЕМ ЖЕ именем, отдавалась СТАРАЯ до перезапуска игры
 	# (одно из «почему обложки не переключаются»). mtime в ключе — свежая
 	# картинка подхватывается сразу, а уже расшифрованные не читаются заново.
-	var cache_key := image_path + "|" + str(_file_mtime_safe(load_path))
+	# v180: mtime файла — через кэш на 3 с (cached_cover_mtime, v147): запрос
+	# текстуры делали сотни раз за синхронизацию кабинета, каждый — 2 stat.
+	var cache_key := image_path + "|" + str(cached_cover_mtime(load_path))
 	if _cover_texture_cache.has(cache_key):
 		return _cover_texture_cache[cache_key] as Texture2D
 	var file := FileAccess.open(load_path, FileAccess.READ)
@@ -1445,6 +1483,128 @@ static func prime_collection_cover_warmup() -> void:
 	if not jobs_snapshot.is_empty():
 		_cover_warmup_thread = Thread.new()
 		_cover_warmup_thread.start(_cover_warmup_worker.bind(jobs_snapshot))
+
+# v180: ФОНОВЫЙ ПРОГРЕВ КАРТИНОК АТАК — тот же поток, что и прогрев обложек (v68).
+# Картинка атаки расшифровывалась СИНХРОННО на главном потоке В МОМЕНТ УДАРА
+# (Battle._apply_attack_photo → load_attack_texture): первая атака каждой
+# картинкой — десятки миллисекунд декода PNG посреди анимации (подёргивание
+# боя). Теперь на старте боя (Battle._prime_attack_images_for_decks) картинки
+# из папок атак карт колоды ставятся в очередь фонового потока; текстуры
+# создаёт главный поток (poll_collection_cover_warmup: ≤6 за кадр, 4 мс).
+# Ключ совпадает с ключом load_cover_texture (путь + mtime), поэтому к моменту
+# удара текстура уже в кэше; не успела — как раньше, синхронно (дубль не создаётся).
+# Потолки памяти: не больше ATTACK_WARMUP_MAX_PER_CARD картинок на карту
+# (команда + своя папка) и ATTACK_WARMUP_MAX_TOTAL заданий за вызов.
+const ATTACK_WARMUP_MAX_PER_CARD: int = 10
+const ATTACK_WARMUP_MAX_TOTAL: int = 60
+static var _attack_warmup_enqueued: Dictionary = {}
+
+static func prime_attack_images_warmup(card: CardData, team_id: String = "", team_title: String = "") -> void:
+	# Собирает картинки атаки карты (папка арта команды — если карта в команде — и
+	# её собственная папка attacks) и ставит в очередь фоновой расшифровки.
+	# Повторные вызовы безопасны: уже поставленное не дублируется.
+	if card == null:
+		return
+	var roots: Array[String] = []
+	var team_root := str(get_team_member_art_directory(card, team_id, team_title)).strip_edges()
+	if not team_root.is_empty():
+		var team_attacks := team_root.path_join(CARD_ATTACKS_SUBFOLDER)
+		if _dir_exists_flexible(team_attacks):
+			roots.append(team_attacks)
+	for folder_name in get_card_cover_folder_names(card):
+		var candidate_directory := get_card_attack_directory(folder_name)
+		if not candidate_directory.is_empty() and _dir_exists_flexible(candidate_directory):
+			roots.append(candidate_directory)
+			break
+	var image_paths: Array[String] = []
+	for root in roots:
+		_collect_attack_warmup_images(root, image_paths, ATTACK_WARMUP_MAX_PER_CARD)
+	var jobs: Array = []
+	for image_path in image_paths:
+		if jobs.size() >= ATTACK_WARMUP_MAX_TOTAL:
+			break
+		var job := _cover_warmup_job_for(image_path)
+		if job.is_empty():
+			continue
+		var job_key := str(job.get("key", ""))
+		if _attack_warmup_enqueued.has(job_key):
+			continue
+		_attack_warmup_enqueued[job_key] = true
+		jobs.append(job)
+	if jobs.is_empty():
+		return
+	# Как в prime_collection_cover_warmup: очередь под мьютексом; поток
+	# запускается, только если предыдущий уже завершён (и корректно закрыт),
+	# иначе задания дождутся его конца в poll_collection_cover_warmup.
+	_cover_warmup_mutex.lock()
+	for job in jobs:
+		_cover_warmup_queue.append(job)
+	var jobs_snapshot: Array = []
+	var thread_alive := _cover_warmup_thread != null and _cover_warmup_thread.is_alive()
+	if not thread_alive and _cover_warmup_thread != null:
+		_cover_warmup_thread.wait_to_finish()
+		_cover_warmup_thread = null
+	if _cover_warmup_thread == null and not _cover_warmup_queue.is_empty():
+		jobs_snapshot = _cover_warmup_queue.duplicate()
+		_cover_warmup_queue.clear()
+	_cover_warmup_mutex.unlock()
+	if not jobs_snapshot.is_empty():
+		_cover_warmup_thread = Thread.new()
+		_cover_warmup_thread.start(_cover_warmup_worker.bind(jobs_snapshot))
+
+static func _cover_warmup_job_for(image_path: String) -> Dictionary:
+	# Задание прогрева для одного файла. Ключ — как в load_cover_texture (путь +
+	# mtime), чтобы готовая текстура легла именно в ту запись кэша, которую
+	# найдёт load_attack_texture. Уже в кэше / уже в очереди — пустой словарь.
+	if image_path.strip_edges().is_empty():
+		return {}
+	var load_path := image_path
+	if not FileAccess.file_exists(load_path):
+		var os_path := _os_path_for(load_path)
+		if FileAccess.file_exists(os_path):
+			load_path = os_path
+	if not FileAccess.file_exists(load_path):
+		return {}
+	var cache_key := image_path + "|" + str(cached_cover_mtime(load_path))
+	if _cover_texture_cache.has(cache_key):
+		return {}
+	var already := false
+	_cover_warmup_mutex.lock()
+	for queued_job in _cover_warmup_queue:
+		if str((queued_job as Dictionary).get("key", "")) == cache_key:
+			already = true
+			break
+	if not already and _cover_warmup_results.has(cache_key):
+		already = true
+	_cover_warmup_mutex.unlock()
+	if already:
+		return {}
+	return {"key": cache_key, "path": load_path, "ext": image_path.get_extension().to_lower()}
+
+static func _collect_attack_warmup_images(attack_root: String, out_paths: Array[String], limit: int) -> void:
+	# Картинки из папки атак карты: подпапки типов (top/front/back/…, raised_defense,
+	# traps, flank_heal) — прямо в подпапке (вертикальные, v103), в left/right (v71)
+	# и в старых vertical/horizontal (запасное чтение — как в
+	# get_card_attack_image_paths). Листинги — только через кэш v69, без записи на диск.
+	var entries := _list_directory_entries(attack_root)
+	entries.sort()
+	for entry in entries:
+		if out_paths.size() >= limit:
+			return
+		var entry_path := attack_root.path_join(entry)
+		if not _dir_exists_flexible(entry_path):
+			continue
+		var candidates: Array[String] = [entry_path]
+		for subfolder in [ATTACK_FOLDER_VERTICAL, ATTACK_FOLDER_HORIZONTAL_LEFT, ATTACK_FOLDER_HORIZONTAL_RIGHT, ATTACK_FOLDER_HORIZONTAL]:
+			candidates.append(entry_path.path_join(subfolder))
+		for candidate in candidates:
+			if out_paths.size() >= limit:
+				return
+			for image_path in _list_cover_images(candidate):
+				if out_paths.size() >= limit:
+					return
+				if not out_paths.has(image_path):
+					out_paths.append(image_path)
 
 static func _cover_warmup_worker(jobs: Array) -> void:
 	# ФОНОВЫЙ ПОТОК: чтение файла + расшифровка Image (без GPU и дерева сцены).

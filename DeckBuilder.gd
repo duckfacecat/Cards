@@ -1,3 +1,4 @@
+# v180: ПРОИЗВОДИТЕЛЬНОСТЬ: сцена боя ГРУЗИТСЯ В ФОНЕ, пока игрок собирает колоду (_preload_battle_scene, как в главном меню и забеге): раньше кнопка «В БОЙ!» компилировала Battle.gd (14 тыс. строк) синхронно.
 # v179: КОЛОДА МЕНЬШЕ (обычный бой и выживание — 10 карт вместо 20; лимит берётся
 # из Global по режиму) + РЕЖИМ «ВЫЖИВАНИЕ»: тот же экран выбора карт, но бой
 # идёт по правилам выживания (Global.battle_mode = "survival", см. Battle.gd).
@@ -40,6 +41,8 @@ var _deck_copy_levels: Dictionary = {}
 const UiStyle := preload("res://Scripts/UiStyle.gd")
 
 func _ready() -> void:
+	# v180: сцена боя грузится в фоне, пока игрок выбирает карты.
+	_preload_battle_scene()
 	# v179: режим и лимит колоды — из Global (ставится MainMenu.gd).
 	_battle_mode = str(Global.battle_mode)
 	if _battle_mode != "survival":
@@ -349,6 +352,18 @@ func _update_count() -> void:
 		# v68: затухание СЛАБЕЕ (0.72 вместо 0.55) — «убавить тусклость».
 		card.modulate = Color(1.0, 1.0, 1.0) if selected_count >= 1 else Color(1.0, 1.0, 1.0, 0.72)
 
+var _battle_scene_preload_started := false
+
+func _preload_battle_scene() -> void:
+	# v180: как Casino._preload_battle_scene — запрос один раз за экран.
+	if _battle_scene_preload_started:
+		return
+	_battle_scene_preload_started = true
+	var load_status := ResourceLoader.load_threaded_get_status("res://battle.tscn")
+	if load_status == ResourceLoader.THREAD_LOAD_IN_PROGRESS or load_status == ResourceLoader.THREAD_LOAD_LOADED:
+		return
+	ResourceLoader.load_threaded_request("res://battle.tscn")
+
 func _start_battle() -> void:
 	if not _cards_loaded or selected_deck.is_empty():
 		return
@@ -371,7 +386,17 @@ func _start_battle() -> void:
 		Global.set_deck_card_copy_override(str(copy_key), int(_deck_copy_uids[copy_key]))
 	for copy_key in _deck_copy_levels.keys():
 		Global.set_deck_card_level_override(str(copy_key), int(_deck_copy_levels[copy_key]))
-	var scene_error := get_tree().change_scene_to_file("res://battle.tscn")
+	# v180: сцена боя уже гружена в фоне (см. _preload_battle_scene) — берём её из
+	# потоковой загрузки; ещё не готова — синхронно, как раньше.
+	var scene_error := OK
+	if ResourceLoader.load_threaded_get_status("res://battle.tscn") == ResourceLoader.THREAD_LOAD_LOADED:
+		var packed_battle: PackedScene = ResourceLoader.load_threaded_get("res://battle.tscn")
+		if packed_battle != null:
+			scene_error = get_tree().change_scene_to_packed(packed_battle)
+		else:
+			scene_error = get_tree().change_scene_to_file("res://battle.tscn")
+	else:
+		scene_error = get_tree().change_scene_to_file("res://battle.tscn")
 	if scene_error != OK:
 		push_error("Не удалось открыть сцену боя: %s" % error_string(scene_error))
 # --- v58: ПКМ — ПОДРОБНАЯ ИНФОРМАЦИЯ О КАРТЕ -----------------------------------

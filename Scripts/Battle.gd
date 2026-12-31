@@ -1,3 +1,4 @@
+# v180: ПРОИЗВОДИТЕЛЬНОСТЬ (аудит): 1) КАРТИНКИ АТАК ГРЕЮТСЯ В ФОНЕ с старта боя (_prime_attack_images_for_decks → CardDatabase.prime_attack_images_warmup): раньше первая атака каждой картинкой расшифровывала PNG на главном потоке посреди анимации; 2) фон боя без импорта (gamedata://) — через кэш обложек: раньше КАЖДЫЙ старт боя заново читал и расшифровывал фон. _process(): проверено замером — проверка наведения (≤12 прямоугольников) стоит 0,0003 мс за кадр и выполняется только в режиме выбора цели; изменений не потребовалось.
 # v179: ОБЫЧНЫЙ БОЙ КОРОЧЕ (колода 10, рука 6, у врага 6 карт: Global.STANDARD_BATTLE)
 # + РЕЖИМ «ВЫЖИВАНИЕ» (Global.battle_mode = "survival"): одна бесконечная
 # битва — противник выкладывает по 1 карте за ход, каждые N ходов — новая
@@ -907,7 +908,13 @@ func _summon_life_countdown_digit(card: Card) -> String:
 func _casino_status_lists(card: Card) -> Array:
 	var buffs: Array[String] = []
 	var debuffs: Array[String] = []
-	if not is_instance_valid(card) or card.data == null or not Global.casino_battle_active:
+	if not is_instance_valid(card) or card.data == null:
+		return [buffs, debuffs]
+	# v181: «+N» к атаке от метки убийства виден на карте в ЛЮБОМ бою.
+	var kill_attack_text := _kill_bonus_attack_text(card)
+	if not Global.casino_battle_active:
+		if not kill_attack_text.is_empty():
+			buffs.append(kill_attack_text)
 		return [buffs, debuffs]
 	var modifiers: Dictionary = _casino_modifiers()
 	var source_data: CardData = card.source_data if card.source_data != null else card.data
@@ -1014,6 +1021,9 @@ func _casino_status_lists(card: Card) -> Array:
 	# v116: ОСЛАБЛЕННЫЙ ПРИЗЫВ — копия карты-оригинала ×0.6.
 	if card.has_meta("casino_summon_weak"):
 		debuffs.append(LocX.t("casino_summon_weak_badge"))
+	# v181: «+N» к атаке от метки убийства — значок в списке бафов.
+	if not kill_attack_text.is_empty():
+		buffs.append(kill_attack_text)
 	return [buffs, debuffs]
 
 # v95: передать списки бафов/дебафов на карточку (значки на карте).
@@ -1741,6 +1751,7 @@ func _skip_animations() -> void:
 						_current_tween.set_speed_scale(1000.0)
 
 func _process(_delta: float) -> void:
+				_kill_mark_link_hint_tick()   # v182: гаснет и в занятом бою
 				if _busy or _battle_over:
 						return
 				if is_instance_valid(pending_card) and is_instance_valid(pending_enemy_slot) and is_instance_valid(pending_enemy_slot.current_card):
@@ -1748,11 +1759,11 @@ func _process(_delta: float) -> void:
 						var pending_zone_available := false
 						match pending_zone:
 							"top":
-								pending_zone_available = pending_card.current_top > 0 and not pending_card.is_dirty_top and not pending_card.connections.has("top")
+								pending_zone_available = pending_card.current_top > 0 and not pending_card.is_dirty_top and not pending_card.connections.has("top") and pending_card.stun_turns <= 0
 							"front":
-								pending_zone_available = pending_card.current_front > 0 and not pending_card.is_dirty_front and not pending_card.connections.has("front")
+								pending_zone_available = pending_card.current_front > 0 and not pending_card.is_dirty_front and not pending_card.connections.has("front") and pending_card.stun_turns <= 0
 							"back":
-								pending_zone_available = pending_card.current_back > 0 and not pending_card.is_dirty_back and not pending_card.connections.has("back")
+								pending_zone_available = pending_card.current_back > 0 and not pending_card.is_dirty_back and not pending_card.connections.has("back") and pending_card.stun_turns <= 0
 						if pending_zone_available:
 							var pending_action := "block"
 							if pending_zone == "top" and pending_card.data.card_traits.has(CardData.CardTrait.HEAL_AS_FLANK) and pending_enemy_slot.current_card._is_global_mouse_over_enemy_hp():
@@ -3575,7 +3586,7 @@ func _forecast_simulate_enemy_sequence(enemy_idx: int, enemy_card: Card, blocker
 						# before the death check and before the next target in the shuffled list.
 						var modifiers := _get_defense_modifiers(defender)
 						var counter_multiplier := _combat_value("counter_attack_multiplier", 1.0)
-						var counter := floori(float(defender.current_attack) * counter_multiplier * float(modifiers["atk"]))
+						var counter := floori(float(defender.current_attack) * counter_multiplier * float(modifiers["atk"]) * _kill_bonus_counter_factor(defender))   # v181: стан карты
 						if used_zone == "front" and _has_raised_defense_connection(defender, enemy_idx):
 							counter = floori(float(counter) * _combat_value("raised_defense_multiplier", 2.0))
 						enemy_hp = maxi(0, enemy_hp - counter)
@@ -3685,7 +3696,7 @@ func _get_enemy_hp_forecast(selected: Card, enemy_idx: int) -> Dictionary:
 						stunner_state["dead"] = _forecast_is_card_dead(enraged_stunner, stunner_state)
 						fixed_states[enraged_stunner.get_instance_id()] = stunner_state
 						var modifiers := _get_defense_modifiers(enraged_stunner)
-						var counter := floori(float(enraged_stunner.current_attack) * _combat_value("enraged_counter_attack_multiplier", 0.5) * float(modifiers["atk"]))
+						var counter := floori(float(enraged_stunner.current_attack) * _combat_value("enraged_counter_attack_multiplier", 0.5) * float(modifiers["atk"]) * _kill_bonus_counter_factor(enraged_stunner))   # v181: стан карты
 						base_hp = maxi(0, base_hp - counter)
 						attack_sequences.append({"sequence": [], "probability": 1.0})
 				elif enemy_card.current_attack > 0 and enemy_card.stun_turns <= 0 and not blockers.is_empty():
@@ -4200,9 +4211,11 @@ func _enraged_attack(e_card: Card, stunner: Card) -> void:
 
 				var counter_calculation := _calculate_damage_breakdown(float(stunner.current_attack), [
 						{"label": LocX.t("counterattack_coefficient"), "multiplier": _combat_value("enraged_counter_attack_multiplier", 0.5), "floor_after": false},
-						{"label": LocX.t("link_attack_modifier"), "multiplier": float(mods["atk"]), "floor_after": true}
+						{"label": LocX.t("link_attack_modifier"), "multiplier": float(mods["atk"]), "floor_after": true},
+						{"label": LocX.t("kill_mark_stun_step"), "multiplier": _kill_bonus_counter_factor(stunner), "floor_after": true}   # v181
 				])
 				var counter := int(counter_calculation["amount"])
+				_kill_bonus_note_suppressed_counter(stunner)   # v181
 				if counter > 0:
 						e_card.current_defense -= counter
 						stunner.gain_action_experience("counter_attack")
@@ -4235,7 +4248,7 @@ func _enraged_attack(e_card: Card, stunner: Card) -> void:
 						if des:
 							if counter > 0:
 								stunner.gain_action_experience("enemy_killed")
-							_kill_enemy_card(e_card, des)
+							_kill_enemy_card(e_card, des, null, stunner)   # v181: убийца — оглушительница
 
 # ========== АВТОЦЕЛЬ ==========
 
@@ -4409,6 +4422,11 @@ func _ready() -> void:
 				_activated_team_sides.clear()
 				# v127: перки команд (из редактора) в новом бое выдаются заново.
 				_team_member_perk_cards.clear()
+				# v181: ПРОДОЛЖЕНИЕ ВЫЖИВАНИЯ — сохранённый снимок боя (Global, из профиля).
+				# Новый забег выживания (не восстановление) стирает старое сохранение.
+				var _v181_resume: Dictionary = Global.take_survival_snapshot() if str(Global.battle_mode) == "survival" else {}
+				if _v181_resume.is_empty() and str(Global.battle_mode) == "survival":
+					Global.clear_survival_save()
 
 				_busy = true
 				var player_special_card_ids := _get_team_special_card_ids("player")
@@ -4571,6 +4589,13 @@ func _ready() -> void:
 							buffed_data.set_meta("casino_run_flat_mods", flat_mods)
 						player_deck[deck_index] = buffed_data
 				player_deck.shuffle()
+				# v181: продолжение выживания — порядок остатка колоды как в снимке.
+				if not _v181_resume.is_empty():
+					player_deck.clear()
+					for resume_id_value in _v181_resume.get("deck", []):
+						var resume_data := CardDatabase.get_player_card_by_id(str(resume_id_value))
+						if resume_data != null:
+							player_deck.append(resume_data)
 			# Enemy CardData resources are read in small frame-spread batches. Their
 				# artwork remains unloaded until a card using it is actually instantiated.
 				# Cards marked as team summons are excluded from the regular enemy deck.
@@ -4625,6 +4650,9 @@ func _ready() -> void:
 								for mission_enemy_card in mission_deck:
 									enemy_deck.append(mission_enemy_card)
 
+				# v180: картинки атак карт обеих колод — в фоновый прогрев (пока идёт
+				# стартовая анимация, к первым ударам текстуры уже готовы).
+				_prime_attack_images_for_decks()
 				# v49: В МИССИИ все карты противника выходят на стол ОДНОВРЕМЕННО —
 				# вся колода миссии попадает в руку и разворачивается каскадом прямо
 				# на старте боя; дальнейшие ходы противника = фаза атаки и перки.
@@ -4649,6 +4677,21 @@ func _ready() -> void:
 							var standard_total := maxi(1, int(Global.STANDARD_BATTLE.get("enemy_cards", 6)))
 							if enemy_deck.size() > standard_total:
 								enemy_deck.resize(standard_total)
+							# v181: ВРАГИ СИЛЬНЕЕ — атака × enemy_attack_mult, HP × enemy_hp_mult (копии карт,
+							# исходные карты врага не трогаются; 1.0 = сила как в v179).
+							var standard_attack_mult := float(Global.STANDARD_BATTLE.get("enemy_attack_mult", 1.0))
+							var standard_hp_mult := float(Global.STANDARD_BATTLE.get("enemy_hp_mult", 1.0))
+							if not is_equal_approx(standard_attack_mult, 1.0) or not is_equal_approx(standard_hp_mult, 1.0):
+								for standard_index in range(enemy_deck.size()):
+									var standard_base := enemy_deck[standard_index] as CardData
+									if standard_base == null:
+										continue
+									var scaled_standard := standard_base.duplicate(true) as CardData
+									if scaled_standard == null:
+										continue
+									scaled_standard.attack = maxi(0, roundi(float(standard_base.attack) * standard_attack_mult))
+									scaled_standard.defense = maxi(1, roundi(float(standard_base.defense) * standard_hp_mult))
+									enemy_deck[standard_index] = scaled_standard
 							var standard_start := mini(enemy_deck.size(), maxi(0, int(Global.STANDARD_BATTLE.get("enemy_start_hand", 3))))
 							for i in standard_start:
 								if not enemy_deck.is_empty(): enemy_hand.append(enemy_deck.pop_back())
@@ -4665,6 +4708,10 @@ func _ready() -> void:
 						_shown_battle_dialogue_turns.append(0)
 						await _show_battle_dialogues(start_entries)
 
+				# v181: ПРОДОЛЖЕНИЕ ВЫЖИВАНИЯ — стол и рука из снимка, ход сразу игроку.
+				if not _v181_resume.is_empty():
+					_survival_restore_from(_v181_resume)
+					return
 				turn_lbl.text = LocX.t("battle_turn") + "1"
 				log_lbl.text = LocX.t("battle_enemy_turn")
 				await _wait(1.0)
@@ -4724,32 +4771,13 @@ func _load_battle_background_texture(image_path: String) -> Texture2D:
 						if loaded_texture != null:
 							# v148: мипмапы крупного фона боя (паттерн v146, отзыв №3).
 							return CardDatabase.texture_with_mipmaps(loaded_texture)
-				# Fallback for images placed into the folder without editor import.
-				if not FileAccess.file_exists(image_path):
-						return null
-				var file := FileAccess.open(image_path, FileAccess.READ)
-				if file == null:
-						return null
-				var bytes := file.get_buffer(file.get_length())
-				file.close()
-				if bytes.is_empty():
-						return null
-				var image := Image.new()
-				var image_error := ERR_UNAVAILABLE
-				match image_path.get_extension().to_lower():
-						"png":
-							image_error = image.load_png_from_buffer(bytes)
-						"jpg", "jpeg":
-							image_error = image.load_jpg_from_buffer(bytes)
-						"webp":
-							image_error = image.load_webp_from_buffer(bytes)
-						_:
-							image_error = ERR_UNAVAILABLE
-				if image_error != OK:
-						return null
-				# v148: мипмапы крупного фона боя — до создания текстуры (паттерн v146).
-				CardDatabase.apply_mipmaps_if_large(image)
-				return ImageTexture.create_from_image(image)
+				# v180: фон боя БЕЗ ИМПОРТА (gamedata:// или файл рядом с exe) — через общий
+				# кэш обложек CardDatabase.load_cover_texture: раньше КАЖДЫЙ старт боя заново
+				# читал и расшифровывал PNG/JPG фона на главном потоке (кэша не было).
+				# Ключ кэша — путь + mtime: заменённый фон подхватывается сразу;
+				# мипмапы крупных фонов — как раньше (v148).
+				return CardDatabase.load_cover_texture(image_path, false)
+
 
 func _build_ui() -> void:
 				# НОВАЯ ЕДИНАЯ ТЕМА БИТВЫ: шрифты Inter/Cormorant и новый дизайн
@@ -5841,7 +5869,7 @@ func _casino_splash_damage(source: Card, primary: Card, base_damage: int) -> voi
 					if int(other.current_defense) <= 0:
 						var death_slot := other.get_parent() as Slot
 						if death_slot != null:
-							_kill_enemy_card(other, death_slot)
+							_kill_enemy_card(other, death_slot, null, source)   # v181: убийца — источник сплэша
 
 				# v116: «ЗАРЯД» (дамагер): в конце раунда боя каждая карта с перком, НЕ
 				# бившая контратакой в этом раунде, копит +1 заряд (до 3).
@@ -7386,6 +7414,9 @@ func _pause_game() -> void:
 						get_tree().paused = false
 						return
 				add_child(pause_menu)
+				# v181: ВЫЖИВАНИЕ — снимок для продолжения (вне анимаций — точный, иначе начало хода).
+				if _survival_active and not _battle_over:
+					Global.save_survival_snapshot(_survival_capture_snapshot() if not _busy else _survival_turn_snapshot)
 
 func _lbl(text: String, fs: int, col: Color) -> Label:
 				var l := Label.new(); l.text = text; l.add_theme_font_size_override("font_size", fs); l.add_theme_color_override("font_color", col)
@@ -7505,6 +7536,10 @@ func _show_preview(card: Card) -> void:
 					if not debuff_texts.is_empty():
 						extra_info += "\n[b][color=#ff5a4f]%s:[/color][/b] " % LocX.t("casino_info_debuffs") + ", ".join(debuff_texts)
 				preview_info.append_text(extra_info)
+				# v181: МЕТКА УБИЙСТВА — эффект и число оставшихся ходов.
+				if is_instance_valid(card) and card.kill_mark_active():
+					var mark_hex := "#3fd66f" if card.kill_mark_positive else "#ff5a4f"
+					preview_info.append_text("\n[b][color=%s]%s[/color][/b] %s — %s (%s)" % [mark_hex, LocX.t("kill_mark_heading"), _kill_mark_title(card.kill_mark_effect), _kill_mark_description(card.kill_mark_effect), LocX.t("kill_mark_turns_left_d") % card.kill_mark_turns])
 				preview_bg.show()
 
 func _hex_color(color: Color) -> String:
@@ -7548,7 +7583,7 @@ func _update_enemy_hand_ui() -> void:
 				if is_instance_valid(_enemy_cards_left_label):
 						# v179: ВЫЖИВАНИЕ — вместо «осталось карт» показываем ФАЗУ и число карт за ход.
 						if _survival_active:
-							_enemy_cards_left_label.text = LocX.t("survival_phase_label_d") % [_survival_phase, _survival_cards_per_turn()]
+							_enemy_cards_left_label.text = LocX.t("survival_phase_label_d_d") % [_survival_phase, _survival_cards_per_turn()]   # v181: v179 обращался к несуществующему ключу
 						else:
 							_enemy_cards_left_label.text = LocX.t("cards_left_d") % (enemy_hand.size() + enemy_deck.size())
 				for child in enemy_hand_box.get_children():
@@ -7587,7 +7622,7 @@ func _apply_per_turn_perks(slots: Array[Slot], _side_name: String) -> void:
 						var traits: Array = card.data.card_traits
 						var changed := false
 						# «Мокрая»: каждый ход бесплатный водяной щит на переднюю защиту.
-						if traits.has(CardData.CardTrait.WET) and card.current_front > 0 and not card.is_water_shield_front:
+						if traits.has(CardData.CardTrait.WET) and card.current_front > 0 and not card.is_water_shield_front and card.stun_turns <= 0:   # v182: в стане карта ничего не делает
 							card.is_water_shield_front = true
 							changed = true
 							# v39: запись в лог — только когда щит реально поднят.
@@ -7620,6 +7655,7 @@ func _start_player_turn() -> void:
 
 				await _reassign_auto_targets()
 				_check_stan_validity()
+				_kill_bonus_recover_stuns()   # v181: стан карт игрока (метка «стан») спадает
 
 				for p_slot in player_slots:
 						if p_slot.current_card and p_slot.current_card.stun_cooldown > 0:
@@ -7692,6 +7728,7 @@ func _start_player_turn() -> void:
 				# v179: ВЫЖИВАНИЕ — счётчик прожитых ходов (для награды) = номер хода игрока.
 				if _survival_active:
 					_survival_turns_survived = turn
+					_survival_turn_snapshot = _survival_capture_snapshot()   # v181: страховка для продолжения
 					_update_enemy_hand_ui()
 				_refresh_ui()
 				_update_lines_and_auras() 
@@ -7808,11 +7845,11 @@ func _on_card_single_click(card: Card) -> void:
 							var multi_zone_available := false
 							match multi_zone:
 								"top":
-									multi_zone_available = card.current_top > 0 and not card.is_dirty_top and not card.connections.has("top")
+									multi_zone_available = card.current_top > 0 and not card.is_dirty_top and not card.connections.has("top") and card.stun_turns <= 0
 								"front":
-									multi_zone_available = card.current_front > 0 and not card.is_dirty_front and not card.connections.has("front")
+									multi_zone_available = card.current_front > 0 and not card.is_dirty_front and not card.connections.has("front") and card.stun_turns <= 0
 								"back":
-									multi_zone_available = card.current_back > 0 and not card.is_dirty_back and not card.connections.has("back")
+									multi_zone_available = card.current_back > 0 and not card.is_dirty_back and not card.connections.has("back") and card.stun_turns <= 0
 							if not multi_zone_available:
 								log_lbl.text = LocX.t("this_defense_is_currently_unavailable_for_linking")
 								return
@@ -9663,6 +9700,7 @@ func _do_end_turn() -> void:
 				_busy = true
 				if is_instance_valid(end_turn_btn): end_turn_btn.disabled = true
 				player_energy = 0
+				_kill_mark_tick()   # v181: отсчёт меток убийств
 				_refresh_ui(); _deselect_card(); _clear_visuals()
 				await _combat_phase()
 				if _battle_over: return
@@ -9949,6 +9987,1005 @@ func _battle_dialogue_advance() -> void:
 	else:
 		_apply_battle_dialogue_entry()
 
+# ========== v181: МЕТКИ УБИЙСТВ (эффект при смерти карты противника) ==========
+# Часть карт противника выходит на стол с МЕТКОЙ (шанс — Global.KILL_BONUS по
+# режиму: обычный бой, выживание, забег; миссии кампании и ставки — без меток).
+# Метка живёт KILL_BONUS.turns ходов игрока (отсчёт — в конце хода игрока) и
+# видна на карте: цветная рамка-подсветка + значок с числом оставшихся ходов
+# (Card.KillMarkOverlay; зелёно-золотая — польза, красно-фиолетовая — вред).
+# Убийство карты с АКТИВНОЙ меткой (все пути смерти врага идут через
+# _kill_enemy_card) срабатывает эффект — полезный игроку или вредный; метка
+# при этом тратится. Врага с меткой, умершего «естественно», эффект не даёт.
+# Все пути смерти изнутри: _kill_enemy_card → _kill_mark_trigger → эффект
+# (цепочки «метка убивает врага с меткой» ограничены глубиной 3).
+var _kill_mark_chain := 0
+
+func _kill_mark_chance() -> float:
+					# Шанс метки для ВЫШЕДШЕЙ карты врага в текущем режиме (0.0 = меток нет).
+					var params: Dictionary = Global.KILL_BONUS
+					if Global.casino_battle_active:
+						if str(Global.casino_battle_meta.get("kind", "")) == "run":
+							return float(params.get("chance_run", 0.0))
+						return 0.0
+					if _is_mission_battle():
+						return 0.0
+					if _survival_active:
+						return float(params.get("chance_survival", 0.0)) + float(params.get("chance_survival_per_phase", 0.0)) * float(maxi(0, _survival_phase - 1))
+					return float(params.get("chance_standard", 0.0))
+
+func _kill_mark_positive_share() -> float:
+					var share := float(Global.KILL_BONUS.get("positive_share", 0.5))
+					if _survival_active:
+						share -= float(Global.KILL_BONUS.get("survival_negative_per_phase", 0.0)) * float(maxi(0, _survival_phase - 1))
+					return clampf(share, 0.2, 1.0)
+
+func _kill_mark_effect_params(effect: String) -> Dictionary:
+					var raw_effects: Variant = Global.KILL_BONUS.get("effects", {})
+					if not (raw_effects is Dictionary):
+						return {}
+					var raw_entry: Variant = (raw_effects as Dictionary).get(effect, {})
+					return raw_entry if raw_entry is Dictionary else {}
+
+# Случайный эффект нужного класса (польза/вред) по весам из Global.KILL_BONUS.
+func _kill_mark_pick_effect() -> String:
+					var effects: Dictionary = Global.KILL_BONUS.get("effects", {})
+					var want_positive := randf() < _kill_mark_positive_share()
+					var pool: Array[String] = []
+					var total := 0.0
+					for key_value in effects.keys():
+						var key := str(key_value)
+						if bool(Global.KILL_BONUS_POSITIVE.get(key, true)) != want_positive:
+							continue
+						if not (effects[key] is Dictionary):
+							continue
+						pool.append(key)
+						total += float((effects[key] as Dictionary).get("weight", 1))
+					if pool.is_empty():
+						return ""
+					var roll := randf() * total
+					for key in pool:
+						roll -= float(((effects[key] as Dictionary).get("weight", 1)))
+						if roll <= 0.0:
+							return key
+					return pool[0]
+
+func _kill_mark_title(effect: String) -> String:
+					return LocX.t("kill_mark_name_" + effect)
+
+# Описание метки с числом силы эффекта (для окна информации и журнала).
+func _kill_mark_description(effect: String) -> String:
+					var entry := _kill_mark_effect_params(effect)
+					match effect:
+						"heal_killer":
+							return LocX.t("kill_mark_desc_heal_killer_d") % int(entry.get("percent", 30))
+						"attack_up":
+							return LocX.t("kill_mark_desc_attack_up_d") % int(entry.get("amount", 3))
+						"heal_all":
+							return LocX.t("kill_mark_desc_heal_all_d") % int(entry.get("amount", 8))
+						"stun_enemies":
+							return LocX.t("kill_mark_desc_stun_enemies_d") % int(entry.get("turns", 1))
+						"damage_all_enemies":
+							return LocX.t("kill_mark_desc_damage_all_enemies_d") % int(entry.get("amount", 12))
+						"damage_all_players":
+							return LocX.t("kill_mark_desc_damage_all_players_d") % int(entry.get("amount", 8))
+						_:
+							return LocX.t("kill_mark_desc_" + effect)
+
+# v181: выдать метку вышедшей на стол карте врага (шанс по режиму).
+func _kill_mark_try_assign(enemy_card: Card) -> void:
+					if not is_instance_valid(enemy_card) or not enemy_card.is_enemy_card or _battle_over:
+						return
+					var chance := _kill_mark_chance()
+					if chance <= 0.0 or randf() >= chance:
+						return
+					var effect := _kill_mark_pick_effect()
+					if effect.is_empty():
+						return
+					var positive := bool(Global.KILL_BONUS_POSITIVE.get(effect, true))
+					enemy_card.set_kill_mark(effect, int(Global.KILL_BONUS.get("turns", 3)), positive)
+					var mark_color := Color(0.36, 0.92, 0.45) if positive else Color(0.95, 0.30, 0.40)
+					_spawn_status_text(enemy_card.get_global_rect().get_center() + Vector2(0.0, -Card.CARD_SIZE.y * 0.25), LocX.t("kill_mark_arrived_s_d") % [_kill_mark_title(effect), int(Global.KILL_BONUS.get("turns", 3))], mark_color)
+					_append_battle_journal_entry(LocX.t("kill_mark_journal_s_s") % [LocX.t(enemy_card.data.title), _kill_mark_title(effect)], "info")
+
+# v181: отсчёт меток — в КОНЦЕ хода игрока (в _do_end_turn, до боя): метка,
+# поставленная врагом между ходами, живёт ровно turns ПОЛНЫХ ходов игрока.
+# Истёкшая метка гаснет (рамка исчезает, журнал — «метка истекла»).
+func _kill_mark_tick() -> void:
+					for e_slot in enemy_slots:
+						if not is_instance_valid(e_slot) or not is_instance_valid(e_slot.current_card):
+							continue
+						var enemy_card: Card = e_slot.current_card
+						if not enemy_card.kill_mark_active():
+							continue
+						var effect := enemy_card.kill_mark_effect
+						enemy_card.kill_mark_turns -= 1
+						if enemy_card.kill_mark_turns > 0:
+							enemy_card.set_kill_mark(effect, enemy_card.kill_mark_turns, enemy_card.kill_mark_positive)
+							continue
+						enemy_card.clear_kill_mark()
+						_append_battle_journal_entry(LocX.t("kill_mark_expired_s_s") % [LocX.t(enemy_card.data.title), _kill_mark_title(effect)], "info")
+
+# «Убийца», когда карта врага умерла без явного источника (способность, цепочка):
+# карта игрока, связанная с этим врагом, иначе случайная своя карта на столе.
+func _kill_mark_pick_killer(dying: Card) -> Card:
+					var dying_slot := dying.get_parent() as Slot
+					var e_idx := enemy_slots.find(dying_slot) if is_instance_valid(dying_slot) else -1
+					var connected: Array[Card] = []
+					var any_player: Array[Card] = []
+					for p_slot in player_slots:
+						if not is_instance_valid(p_slot) or not is_instance_valid(p_slot.current_card) or not p_slot.current_card.is_on_board:
+							continue
+						any_player.append(p_slot.current_card)
+						if e_idx >= 0 and p_slot.current_card.connections.values().has(e_idx) and not connected.has(p_slot.current_card):
+							connected.append(p_slot.current_card)
+					if not connected.is_empty():
+						return connected.pick_random()
+					if not any_player.is_empty():
+						return any_player.pick_random()
+					return null
+
+# v181: СРАБАТЫВАНИЕ метки — из _kill_enemy_card ДО снятия врага со стола.
+func _kill_mark_trigger(dying: Card, killer: Card) -> void:
+					if not is_instance_valid(dying) or _battle_over:
+						return
+					var effect := dying.kill_mark_effect
+					var positive := dying.kill_mark_positive
+					dying.clear_kill_mark()
+					if effect.is_empty() or _kill_mark_chain >= 3:
+						return
+					var killer_card: Card = null
+					if is_instance_valid(killer) and killer.is_on_board and not killer.is_enemy_card:
+						killer_card = killer
+					else:
+						killer_card = _kill_mark_pick_killer(dying)
+					_show_kill_mark_banner(effect, positive, _kill_mark_banner_detail(effect, killer_card))
+					AudioManager.play_sfx("heal" if positive else "hit")
+					if is_instance_valid(log_lbl):
+						log_lbl.text = LocX.t("kill_mark_log_s_s") % [LocX.t(dying.data.title), _kill_mark_title(effect)]
+					_append_battle_journal_entry(LocX.t("kill_mark_journal_s_s") % [LocX.t(dying.data.title), _kill_mark_title(effect)], "damage_out" if positive else "damage_in")
+					_kill_mark_chain += 1
+					match effect:
+						"heal_killer":
+							_kill_mark_heal_killer(killer_card)
+						"attack_up":
+							_kill_mark_attack_up(killer_card)
+						"heal_all":
+							_kill_mark_heal_all()
+						"stun_enemies":
+							_kill_mark_stun_enemies(dying)
+						"kill_random_enemy":
+							_kill_mark_kill_random_enemy(dying, killer_card)
+						"damage_all_enemies":
+							_kill_mark_damage_all_enemies(dying, killer_card)
+						"dirty_killer":
+							_kill_mark_dirty_killer(killer_card)
+						"stun_killer":
+							_kill_mark_stun_killer(killer_card)
+						"damage_all_players":
+							_kill_mark_damage_all_players()
+					_kill_mark_chain -= 1
+
+# v182: ЦЕНТРАЛЬНОЕ СООБЩЕНИЕ МЕТКИ — «МЕТКА СРАБОТАЛА: …» с глифом и описанием
+# по ЦЕНТРУ экрана (не над картой: погибшая уже уходит на кладбище). Только
+# визуально: панель не ловит мышь, следующее сообщение заменяет предыдущее.
+var _kill_mark_banner_layer: CanvasLayer = null
+var _kill_mark_banner: Control = null
+var _kill_mark_banner_tween: Tween = null
+# v182: номер фазы врага (растёт в начале каждого боя). Метка «стан» помечает
+# карту игрока номером фазы — стан спадает, когда фаза врага ПОЛНОСТЬЮ прошла.
+var _kill_mark_phase_serial: int = 0
+
+# Описание срабатывания: текст эффекта + «карта „…“», если эффект бьёт/лечит убившую карту.
+func _kill_mark_banner_detail(effect: String, killer_card: Card) -> String:
+					var detail := _kill_mark_description(effect)
+					if is_instance_valid(killer_card) and killer_card.data != null and effect in ["heal_killer", "attack_up", "dirty_killer", "stun_killer"]:
+						detail += " · " + LocX.t("kill_mark_killer_line_s") % LocX.t(killer_card.data.title)
+					return detail
+
+func _show_kill_mark_banner(effect: String, positive: bool, detail: String) -> void:
+					if not is_inside_tree():
+						return
+					if _kill_mark_banner_tween != null and _kill_mark_banner_tween.is_valid():
+						_kill_mark_banner_tween.kill()
+					_kill_mark_banner_tween = null
+					if _kill_mark_banner != null and is_instance_valid(_kill_mark_banner):
+						_kill_mark_banner.queue_free()
+					_kill_mark_banner = null
+					if _kill_mark_banner_layer == null or not is_instance_valid(_kill_mark_banner_layer):
+						_kill_mark_banner_layer = CanvasLayer.new()
+						_kill_mark_banner_layer.layer = 940
+						_kill_mark_banner_layer.name = "KillMarkBannerLayer"
+						add_child(_kill_mark_banner_layer)
+					var mark_color := Color(0.36, 0.92, 0.45) if positive else Color(1.0, 0.42, 0.38)
+					var center_box := CenterContainer.new()
+					center_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+					center_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					_kill_mark_banner_layer.add_child(center_box)
+					var panel := PanelContainer.new()
+					panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					var panel_bg := ThemeManager.c("panel")
+					panel_bg.a = 0.94
+					panel.add_theme_stylebox_override("panel", Global.make_metallic_stylebox(panel_bg, mark_color, 2, 14, 14))
+					center_box.add_child(panel)
+					var row := HBoxContainer.new()
+					row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					row.add_theme_constant_override("separation", 14)
+					panel.add_child(row)
+					var icon := Card.KillMarkIcon.new(effect, mark_color)
+					icon.custom_minimum_size = Vector2(44, 44)
+					icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+					row.add_child(icon)
+					var column := VBoxContainer.new()
+					column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					column.add_theme_constant_override("separation", 2)
+					row.add_child(column)
+					var title_label := Label.new()
+					title_label.text = LocX.t("kill_mark_fired_s") % _kill_mark_title(effect)
+					title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+					title_label.add_theme_font_size_override("font_size", 22)
+					title_label.add_theme_color_override("font_color", mark_color)
+					column.add_child(title_label)
+					var detail_label := Label.new()
+					detail_label.text = detail
+					detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+					detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					detail_label.custom_minimum_size = Vector2(380, 0)
+					detail_label.add_theme_font_size_override("font_size", 15)
+					detail_label.add_theme_color_override("font_color", ThemeManager.c("text"))
+					column.add_child(detail_label)
+					panel.modulate.a = 0.0
+					panel.scale = Vector2(0.86, 0.86)
+					panel.resized.connect(func() -> void:
+						panel.pivot_offset = panel.size * 0.5
+					)
+					_kill_mark_banner = panel
+					var tw := create_tween()
+					tw.set_parallel(true)
+					tw.tween_property(panel, "modulate:a", 1.0, 0.18)
+					tw.tween_property(panel, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+					tw.chain().tween_interval(1.8)
+					tw.chain().tween_property(panel, "modulate:a", 0.0, 0.4)
+					tw.chain().tween_callback(func() -> void:
+						if is_instance_valid(center_box):
+							center_box.queue_free()
+					)
+					_kill_mark_banner_tween = tw
+
+# v182: ПОДСКАЗКА МЕТКИ при переносе своей карты на врага с меткой — «что будет,
+# если ЭТА карта его убьёт». Окно исключительно визуальное (мышь не ловит),
+# висит над картой врага, пока перетаскивание держится над ней.
+var _kill_mark_hint_layer: CanvasLayer = null
+var _kill_mark_hint: Control = null
+var _kill_mark_hint_key: String = ""
+
+func _kill_mark_link_hint_tick() -> void:
+					var target: Card = null
+					var dragged_card: Card = null
+					if is_inside_tree() and not _battle_over and get_viewport().gui_is_dragging():
+						var drag_data: Variant = get_viewport().gui_get_drag_data()
+						if drag_data is Dictionary and (drag_data as Dictionary).get("card") is Card and not bool((drag_data as Dictionary).get("is_heal", false)):
+							var candidate: Variant = (drag_data as Dictionary)["card"]
+							if candidate is Card and is_instance_valid(candidate) and not (candidate as Card).is_enemy_card:
+								dragged_card = candidate
+								var mouse_pos := get_global_mouse_position()
+								for e_slot in enemy_slots:
+									if is_instance_valid(e_slot) and is_instance_valid(e_slot.current_card) and e_slot.current_card.is_on_board and e_slot.current_card.kill_mark_active() and e_slot.get_global_rect().has_point(mouse_pos):
+										target = e_slot.current_card
+										break
+					if target == null:
+						_hide_kill_mark_link_hint()
+						return
+					var key := "%d:%d:%s:%d" % [target.get_instance_id(), dragged_card.get_instance_id(), target.kill_mark_effect, target.kill_mark_turns]
+					if key == _kill_mark_hint_key and _kill_mark_hint != null and is_instance_valid(_kill_mark_hint):
+						return
+					_hide_kill_mark_link_hint()
+					_show_kill_mark_link_hint(target, dragged_card)
+					_kill_mark_hint_key = key
+
+func _hide_kill_mark_link_hint() -> void:
+					_kill_mark_hint_key = ""
+					if _kill_mark_hint != null and is_instance_valid(_kill_mark_hint):
+						_kill_mark_hint.queue_free()
+					_kill_mark_hint = null
+
+# «Если ЭТА карта убьёт врага — …»: последствие для перетаскиваемой карты
+# (эффекты, которые бьют/лечат именно убившую карту); прочие — общее описание.
+func _kill_mark_link_consequence(effect: String, dragged_card: Card) -> String:
+					var card_name := ""
+					if is_instance_valid(dragged_card) and dragged_card.data != null:
+						card_name = LocX.t(dragged_card.data.title)
+					var params := _kill_mark_effect_params(effect)
+					var consequence := ""
+					match effect:
+						"heal_killer":
+							consequence = LocX.t("kill_mark_consequence_heal_killer_d") % int(params.get("percent", 30))
+						"attack_up":
+							consequence = LocX.t("kill_mark_consequence_attack_up_d") % int(params.get("amount", 3))
+						"stun_killer":
+							consequence = LocX.t("kill_mark_consequence_stun_killer_d") % int(params.get("turns", 1))
+						"dirty_killer":
+							consequence = LocX.t("kill_mark_consequence_dirty_killer")
+						_:
+							return _kill_mark_description(effect)
+					return LocX.t("kill_mark_hint_if_s_s") % [card_name, consequence]
+
+func _show_kill_mark_link_hint(enemy_card: Card, dragged_card: Card) -> void:
+					if _kill_mark_hint_layer == null or not is_instance_valid(_kill_mark_hint_layer):
+						_kill_mark_hint_layer = CanvasLayer.new()
+						_kill_mark_hint_layer.layer = 480
+						_kill_mark_hint_layer.name = "KillMarkHintLayer"
+						add_child(_kill_mark_hint_layer)
+					var effect := enemy_card.kill_mark_effect
+					var mark_color := Color(0.36, 0.92, 0.45) if enemy_card.kill_mark_positive else Color(1.0, 0.42, 0.38)
+					var panel := PanelContainer.new()
+					panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					var panel_bg := ThemeManager.c("panel")
+					panel_bg.a = 0.97
+					panel.add_theme_stylebox_override("panel", Global.make_metallic_stylebox(panel_bg, mark_color, 2, 10, 10))
+					_kill_mark_hint_layer.add_child(panel)
+					var column := VBoxContainer.new()
+					column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					column.add_theme_constant_override("separation", 4)
+					panel.add_child(column)
+					var head := HBoxContainer.new()
+					head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					head.add_theme_constant_override("separation", 8)
+					column.add_child(head)
+					var icon := Card.KillMarkIcon.new(effect, mark_color)
+					icon.custom_minimum_size = Vector2(24, 24)
+					icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+					head.add_child(icon)
+					var title_label := Label.new()
+					title_label.text = LocX.t("kill_mark_heading") + " · " + _kill_mark_title(effect)
+					title_label.add_theme_font_size_override("font_size", 18)
+					title_label.add_theme_color_override("font_color", mark_color)
+					head.add_child(title_label)
+					var turns_label := Label.new()
+					turns_label.text = LocX.t("kill_mark_turns_left_d") % enemy_card.kill_mark_turns
+					turns_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+					UiStyle.style_muted(turns_label, 14)
+					head.add_child(turns_label)
+					var body := Label.new()
+					body.text = _kill_mark_link_consequence(effect, dragged_card)
+					body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					body.custom_minimum_size = Vector2(330, 0)
+					UiStyle.style_muted(body, 15)
+					body.add_theme_color_override("font_color", ThemeManager.c("text"))
+					column.add_child(body)
+					_kill_mark_hint = panel
+					# Позиция — над картой врага (или под ней, если сверху не хватает места), в пределах экрана.
+					panel.resized.connect(func() -> void:
+						if not is_instance_valid(panel) or not is_instance_valid(enemy_card) or not enemy_card.is_inside_tree():
+							return
+						var card_rect := enemy_card.get_global_rect()
+						var view_size := panel.get_viewport_rect().size
+						var pos := Vector2(card_rect.get_center().x - panel.size.x * 0.5, card_rect.position.y - panel.size.y - 10.0)
+						pos.x = clampf(pos.x, 8.0, maxf(8.0, view_size.x - panel.size.x - 8.0))
+						if pos.y < 8.0:
+							pos.y = card_rect.end.y + 10.0
+						panel.position = pos
+					)
+
+# --- польза игроку --------------------------------------------------------------
+
+# ЛЕЧЕНИЕ: зоны убившей карты +percent% своего максимума, загрязнение снято.
+func _kill_mark_heal_killer(killer_card: Card) -> void:
+					if not is_instance_valid(killer_card) or not killer_card.is_on_board:
+						return
+					var percent := int(_kill_mark_effect_params("heal_killer").get("percent", 30))
+					var healed_total := 0
+					for zone_value in ["top", "front", "back"]:
+						var zone := str(zone_value)
+						var zone_max := int(killer_card.data.get("def_" + zone))
+						if zone_max <= 0:
+							continue
+						var before_value := int(killer_card.get("current_" + zone))
+						var after_value := mini(zone_max, before_value + maxi(1, roundi(float(zone_max) * float(percent) / 100.0)))
+						killer_card.set("current_" + zone, after_value)
+						healed_total += maxi(0, after_value - before_value)
+						if zone == "top":
+							killer_card.is_dirty_top = false
+						elif zone == "front":
+							killer_card.is_dirty_front = false
+						else:
+							killer_card.is_dirty_back = false
+					killer_card.update_stats()
+					if healed_total > 0:
+						_spawn_dmg_text(_card_stat_center(killer_card, "top"), healed_total, true)
+
+# ЯРОСТЬ: убившей карте +amount атаки до конца боя (значок «+N» на карте).
+func _kill_mark_attack_up(killer_card: Card) -> void:
+					if not is_instance_valid(killer_card) or not killer_card.is_on_board:
+						return
+					var amount := maxi(1, int(_kill_mark_effect_params("attack_up").get("amount", 3)))
+					killer_card.current_attack += amount
+					killer_card.set_meta("kill_bonus_attack", int(killer_card.get_meta("kill_bonus_attack", 0)) + amount)
+					killer_card.update_stats()
+					_spawn_status_text(_get_attack_stat_global_center(killer_card), LocX.t("kill_mark_attack_up_d") % amount, Color(0.36, 0.92, 0.45))
+					_kill_bonus_refresh_chips(killer_card)
+
+# ГЛОТОК: слабое лечение всех своих карт на столе (+amount к каждой зоне).
+func _kill_mark_heal_all() -> void:
+					var amount := maxi(1, int(_kill_mark_effect_params("heal_all").get("amount", 8)))
+					for p_slot in player_slots:
+						if not is_instance_valid(p_slot) or not is_instance_valid(p_slot.current_card) or not p_slot.current_card.is_on_board:
+							continue
+						var player_card: Card = p_slot.current_card
+						var healed_total := 0
+						for zone_value in ["top", "front", "back"]:
+							var zone := str(zone_value)
+							var zone_max := int(player_card.data.get("def_" + zone))
+							if zone_max <= 0:
+								continue
+							var before_value := int(player_card.get("current_" + zone))
+							var after_value := mini(zone_max, before_value + amount)
+							player_card.set("current_" + zone, after_value)
+							healed_total += maxi(0, after_value - before_value)
+						player_card.update_stats()
+						if healed_total > 0:
+							_spawn_dmg_text(_card_stat_center(player_card, "top"), healed_total, true)
+
+# ПАРАЛИЧ: остальные враги на столе пропускают следующий ход (стан без «мести»).
+func _kill_mark_stun_enemies(dying: Card) -> void:
+					var turns := maxi(1, int(_kill_mark_effect_params("stun_enemies").get("turns", 1)))
+					var stunned := 0
+					for e_slot in enemy_slots:
+						if not is_instance_valid(e_slot) or not is_instance_valid(e_slot.current_card):
+							continue
+						var enemy_card: Card = e_slot.current_card
+						if enemy_card == dying or not enemy_card.is_on_board:
+							continue
+						enemy_card.stun_turns = maxi(enemy_card.stun_turns, turns)
+						enemy_card.update_stats()
+						_spawn_status_text(enemy_card.get_global_rect().get_center(), LocX.t("stun_the_card_cannot_act"), Color(0.62, 0.56, 0.9))
+						stunned += 1
+					if stunned > 0:
+						_append_battle_journal_entry(LocX.t("casino_stun_log_d") % stunned, "info")
+
+# ОХОТА: погибает случайный ДРУГОЙ враг на столе (его метка срабатывает тоже).
+func _kill_mark_kill_random_enemy(dying: Card, killer_card: Card) -> void:
+					var victims: Array[Card] = []
+					for e_slot in enemy_slots:
+						if is_instance_valid(e_slot) and is_instance_valid(e_slot.current_card) and e_slot.current_card != dying and e_slot.current_card.is_on_board and e_slot.current_card.current_defense > 0:
+							victims.append(e_slot.current_card)
+					if victims.is_empty():
+						return
+					var victim: Card = victims.pick_random()
+					var victim_slot := victim.get_parent() as Slot
+					if not is_instance_valid(victim_slot):
+						return
+					victim.current_defense = 0
+					_append_battle_journal_entry(LocX.t("kill_mark_slain_s") % LocX.t(victim.data.title), "damage_out")
+					_show_kill_mark_banner("kill_random_enemy", true, LocX.t("kill_mark_slain_s") % LocX.t(victim.data.title))
+					_kill_enemy_card(victim, victim_slot, null, killer_card)
+
+# ВЗРЫВ: damage урона всем остальным врагам на столе.
+func _kill_mark_damage_all_enemies(dying: Card, killer_card: Card) -> void:
+					var damage := maxi(1, int(_kill_mark_effect_params("damage_all_enemies").get("amount", 12)))
+					for e_slot in enemy_slots:
+						if not is_instance_valid(e_slot) or not is_instance_valid(e_slot.current_card):
+							continue
+						var enemy_card: Card = e_slot.current_card
+						if enemy_card == dying or not enemy_card.is_on_board:
+							continue
+						enemy_card.current_defense = maxi(0, int(enemy_card.current_defense) - damage)
+						_spawn_dmg_text(_card_stat_center(enemy_card, "hp"), damage)
+						_record_damage_event(killer_card, enemy_card, "hp", _kill_mark_title("damage_all_enemies"), {}, damage)
+						_apply_hit_impact(enemy_card, damage, true, false)
+						if int(enemy_card.current_defense) <= 0:
+							var death_slot := enemy_card.get_parent() as Slot
+							if is_instance_valid(death_slot):
+								_kill_enemy_card(enemy_card, death_slot, null, killer_card)
+
+# --- вред игроку ----------------------------------------------------------------
+
+# ЯД: все зоны убившей карты загрязнены (связывать ими нельзя до очистки/лечения).
+func _kill_mark_dirty_killer(killer_card: Card) -> void:
+					if not is_instance_valid(killer_card) or not killer_card.is_on_board:
+						return
+					if int(killer_card.data.def_top) > 0:
+						killer_card.is_dirty_top = true
+					if int(killer_card.data.def_front) > 0:
+						killer_card.is_dirty_front = true
+						killer_card.is_water_shield_front = false
+					if int(killer_card.data.def_back) > 0:
+						killer_card.is_dirty_back = true
+						killer_card.is_water_shield_back = false
+					killer_card.update_stats()
+					_spawn_status_text(_card_stat_center(killer_card, "top"), LocX.t("kill_mark_dirty_badge"), Color(1.0, 0.42, 0.38))
+
+# СТАН: убившая карта пропускает следующую контратаку и не связывается (см.
+# _kill_bonus_card_stunned / _kill_bonus_recover_stuns).
+func _kill_mark_stun_killer(killer_card: Card) -> void:
+					if not is_instance_valid(killer_card) or not killer_card.is_on_board:
+						return
+					_kill_bonus_stun_player_card(killer_card)
+
+# ГРЯЗНЫЙ ВЗРЫВ: damage урона каждой своей карте на столе (по каждой зоне).
+func _kill_mark_damage_all_players() -> void:
+					var damage := maxi(1, int(_kill_mark_effect_params("damage_all_players").get("amount", 8)))
+					for p_slot in player_slots:
+						if not is_instance_valid(p_slot) or not is_instance_valid(p_slot.current_card) or not p_slot.current_card.is_on_board:
+							continue
+						var player_card: Card = p_slot.current_card
+						for zone_value in ["top", "front", "back"]:
+							var zone := str(zone_value)
+							if int(player_card.data.get("def_" + zone)) <= 0:
+								continue
+							player_card.set("current_" + zone, maxi(0, int(player_card.get("current_" + zone)) - damage))
+						player_card.update_stats()
+						_spawn_dmg_text(_card_stat_center(player_card, "top"), damage)
+						_record_damage_event(player_card, player_card, "top", _kill_mark_title("damage_all_players"), {}, damage)
+						if _is_card_dead(player_card) and not _is_multi_defense_death_deferred(player_card):
+							_kill_player_card(player_card, p_slot)
+
+# --- СТАН карты игрока (метка «стан») ------------------------------------------
+# v181/v182: карта ИГРОКА со станом (stun_turns > 0; значок стана — стандартный,
+# карта ТЕМНЕЕТ на время стана): контратак НЕТ (множитель 0 в формуле, все удары
+# фазы врага), новые связи не ставятся (Card.can_add_connection / has_clean_defense),
+# авто-цель её не выбирает, «Мокрая» и ловушки не срабатывают. Держится ДО КОНЦА
+# следующей фазы врага (см. _kill_bonus_recover_stuns в начале хода игрока).
+
+func _kill_bonus_card_stunned(card: Card) -> bool:
+					return is_instance_valid(card) and not card.is_enemy_card and card.stun_turns > 0
+
+func _kill_bonus_counter_factor(card: Card) -> float:
+					return 0.0 if _kill_bonus_card_stunned(card) else 1.0
+
+func _kill_bonus_stun_player_card(card: Card) -> void:
+					if not is_instance_valid(card) or card.is_enemy_card or not card.is_on_board:
+						return
+					card.stun_turns = maxi(card.stun_turns, 1)
+					card.set_meta("kill_bonus_stun_phase", _kill_mark_phase_serial)
+					card.remove_meta("kill_bonus_stun_noted")
+					card.update_stats()
+					_spawn_status_text(card.get_global_rect().get_center(), LocX.t("stun_the_card_cannot_act"), Color(0.62, 0.56, 0.9))
+
+# Контратака застанённой карты пропала: надпись «СТАН: контратаки нет» — один раз
+# за фазу врага на карту (при серии ударов не мельтешило).
+func _kill_bonus_note_suppressed_counter(card: Card) -> void:
+					if not _kill_bonus_card_stunned(card):
+						return
+					if int(card.get_meta("kill_bonus_stun_noted", -1)) == _kill_mark_phase_serial:
+						return
+					card.set_meta("kill_bonus_stun_noted", _kill_mark_phase_serial)
+					_spawn_status_text(_get_attack_stat_global_center(card), LocX.t("kill_mark_stunned_no_counter"), Color(0.62, 0.56, 0.9))
+
+# Начало хода игрока: стан спадает, только когда ПОЛНОСТЬЮ прошла фаза врага после
+# его наложения — карта темнеет на один свой ход и один ход врага, ничего не делая.
+func _kill_bonus_recover_stuns() -> void:
+					for p_slot in player_slots:
+						if not is_instance_valid(p_slot) or not is_instance_valid(p_slot.current_card):
+							continue
+						var player_card: Card = p_slot.current_card
+						if not player_card.has_meta("kill_bonus_stun_phase") or not _kill_bonus_card_stunned(player_card):
+							continue
+						var set_phase := int(player_card.get_meta("kill_bonus_stun_phase", _kill_mark_phase_serial))
+						if _kill_mark_phase_serial > set_phase:
+							player_card.stun_turns = 0
+							player_card.remove_meta("kill_bonus_stun_phase")
+							player_card.remove_meta("kill_bonus_stun_noted")
+							player_card.update_stats()
+							_spawn_status_text(player_card.get_global_rect().get_center(), LocX.t("kill_mark_recovered"), Color(0.6, 0.9, 0.6))
+
+# v181: значок «+N» к атаке (метка «ярость») на карте — в бою забега входит в
+# общий список бафов (_casino_status_lists), в остальных боях ставится отдельно.
+func _kill_bonus_attack_text(card: Card) -> String:
+					var bonus := int(card.get_meta("kill_bonus_attack", 0)) if is_instance_valid(card) and card.has_meta("kill_bonus_attack") else 0
+					return LocX.t("kill_mark_attack_up_d") % bonus if bonus > 0 else ""
+
+func _kill_bonus_refresh_chips(card: Card) -> void:
+					if not is_instance_valid(card):
+						return
+					if Global.casino_battle_active:
+						_refresh_card_status_chips(card)
+						return
+					var buff_texts: Array[String] = []
+					var attack_text := _kill_bonus_attack_text(card)
+					if not attack_text.is_empty():
+						buff_texts.append(attack_text)
+					card.set_battle_statuses(buff_texts, [])
+# ========== v181: ВЫЖИВАНИЕ — ПРОДОЛЖЕНИЕ С ТОГО ЖЕ ХОДА И ФИНАЛ В ЛЮБОЙ МОМЕНТ
+# Выход в меню из выживания (пауза → «В МЕНЮ») больше не теряет забег. Battle.gd
+# делает СНИМОК боя (стол обеих сторон со связями/грязью/станами/метками, рука,
+# остаток колоды, энергия, фаза и счётчики); Global хранит его в профиле, а
+# пункт меню «ВЫЖИВАНИЕ» предлагает продолжить с ТОГО ЖЕ хода (Battle.gd
+# восстанавливает состояние в _ready и отдаёт ход игроку). Снимок берётся в
+# спокойный момент: в начале хода игрока (после раздачи) и при каждом открытии
+# паузы вне анимаций; выход посреди боя фазы откатывает ход к его началу.
+# Кнопка «ЗАВЕРШИТЬ И ЗАБРАТЬ НАГРАДУ» (пауза) заканчивает выживание в любой
+# момент хода игрока с экраном результата и наградой за прожитые ходы/фазу.
+
+# Снимок состояния на НАЧАЛО текущего хода игрока (страховка для выхода во время анимаций).
+var _survival_turn_snapshot: Dictionary = {}
+
+func is_survival_battle() -> bool:
+					return _survival_active and not _battle_over
+
+func can_finish_survival_now() -> bool:
+					return _survival_active and not _battle_over and not _busy
+
+# v181: завершить выживание СЕЙЧАС (вызов — из меню паузы): экран результата
+# с наградой за прожитые ходы и достигнутую фазу (та же формула, что при гибели).
+func survival_finish_now() -> void:
+					if not can_finish_survival_now():
+						return
+					get_tree().paused = false
+					# Звук поражения не играет: это добровольный финиш, а не проигрыш.
+					_lose_sfx_played = true
+					_append_battle_journal_entry(LocX.t("survival_finished_early"), "info")
+					_show_end_game_ui(false)
+
+# v181: сохранение снимка при уходе в меню (вызывает PauseMenu.gd); после
+# «НАЧАТЬ ЗАНОВО» сохранение стирается (новый забег вместо старого).
+func survival_store_snapshot() -> void:
+					if not _survival_active or _battle_over:
+						return
+					var snapshot := _survival_capture_snapshot() if not _busy else _survival_turn_snapshot
+					Global.save_survival_snapshot(snapshot)
+
+func survival_clear_snapshot() -> void:
+					Global.clear_survival_save()
+
+# --- СНИМОК ---------------------------------------------------------------------
+
+func _survival_capture_traits(card: Card) -> Array:
+					var traits: Array = []
+					if not is_instance_valid(card) or card.data == null:
+						return traits
+					for trait_value in card.data.card_traits:
+						traits.append(int(trait_value))
+					return traits
+
+func _survival_capture_connections(card: Card) -> Dictionary:
+					var conns: Dictionary = {}
+					if not is_instance_valid(card):
+						return conns
+					for zone_key in card.connections.keys():
+						conns[str(zone_key)] = int(card.connections[zone_key])
+					return conns
+
+func _survival_capture_player_card(card: Card) -> Dictionary:
+					var state: Dictionary = {}
+					if not is_instance_valid(card) or card.data == null:
+						return state
+					var source := card.source_data if card.source_data != null else card.data
+					state["id"] = str(source.database_id)
+					state["level"] = int(card.progress_level)
+					state["uid"] = int(card.get_meta("battle_copy_uid", 0))
+					state["attack"] = int(card.data.attack)
+					state["defense"] = int(card.data.defense)
+					state["front"] = int(card.data.def_front)
+					state["top"] = int(card.data.def_top)
+					state["back"] = int(card.data.def_back)
+					state["traits"] = _survival_capture_traits(card)
+					state["cur_attack"] = int(card.current_attack)
+					state["cur_front"] = int(card.current_front)
+					state["cur_top"] = int(card.current_top)
+					state["cur_back"] = int(card.current_back)
+					state["dirty_top"] = bool(card.is_dirty_top)
+					state["dirty_front"] = bool(card.is_dirty_front)
+					state["dirty_back"] = bool(card.is_dirty_back)
+					state["water_front"] = bool(card.is_water_shield_front)
+					state["water_back"] = bool(card.is_water_shield_back)
+					state["conns"] = _survival_capture_connections(card)
+					state["auto_locked"] = card.auto_locked.duplicate(true)
+					state["stun"] = int(card.stun_turns)
+					state["stun_phase"] = int(card.get_meta("kill_bonus_stun_phase", _kill_mark_phase_serial))
+					state["bonus_attack"] = int(card.get_meta("kill_bonus_attack", 0))
+					state["team_id"] = str(card.active_team_id)
+					state["team_bonuses"] = card.active_team_bonus_values.duplicate(true)
+					state["team_title"] = str(card.get_meta("active_team_title", ""))
+					state["played_turn"] = int(card.played_turn)
+					var stunned: Array = []
+					for e_index in card.stunned_enemies:
+						stunned.append(int(e_index))
+					state["stunned_enemies"] = stunned
+					return state
+
+func _survival_capture_enemy_card(card: Card) -> Dictionary:
+					var state: Dictionary = {}
+					if not is_instance_valid(card) or card.data == null:
+						return state
+					var source := card.source_data if card.source_data != null else card.data
+					state["id"] = str(source.database_id)
+					state["attack"] = int(card.data.attack)
+					state["defense"] = int(card.data.defense)
+					state["traits"] = _survival_capture_traits(card)
+					state["cur_attack"] = int(card.current_attack)
+					state["cur_hp"] = int(card.current_defense)
+					state["stun"] = int(card.stun_turns)
+					state["enraged"] = bool(card.is_enraged)
+					var grudge_slot: Slot = null
+					if is_instance_valid(card.grudge_stunner):
+						grudge_slot = card.grudge_stunner.get_parent() as Slot
+					state["grudge"] = player_slots.find(grudge_slot) if is_instance_valid(grudge_slot) else -1
+					state["conns"] = _survival_capture_connections(card)
+					state["team_id"] = str(card.active_team_id)
+					state["team_bonuses"] = card.active_team_bonus_values.duplicate(true)
+					state["team_title"] = str(card.get_meta("active_team_title", ""))
+					var mark: Dictionary = {}
+					if card.kill_mark_active():
+						mark = {"effect": str(card.kill_mark_effect), "turns": int(card.kill_mark_turns), "positive": bool(card.kill_mark_positive)}
+					state["mark"] = mark
+					return state
+
+func _survival_capture_enemy_data(card_data: CardData) -> Dictionary:
+					return {"id": str(card_data.database_id), "attack": int(card_data.attack), "defense": int(card_data.defense)}
+
+# СНИМОК боя. Только простые типы (словари/списки/числа/строки) — хранится в профиле.
+func _survival_capture_snapshot() -> Dictionary:
+					var snapshot: Dictionary = {
+						"version": 1,
+						"turn": int(turn),
+						"energy": int(player_energy),
+						"phase": int(_survival_phase),
+						"enemy_turns": int(_survival_enemy_turns),
+						"turns_survived": int(_survival_turns_survived),
+						"level_overrides": Global.deck_card_level_overrides.duplicate(true),
+						"copy_overrides": Global.deck_card_copy_uids.duplicate(true),
+						"deck": [],
+						"hand": [],
+						"dead": [],
+						"player_board": [],
+						"enemy_board": [],
+						"enemy_hand": [],
+						"enemy_deck": [],
+						"activated": _activated_team_sides.duplicate(true),
+						"deployed": _team_deployed_sides.duplicate(true),
+						"team_perks": _team_member_perk_cards.duplicate(true),
+					}
+					for deck_value in player_deck:
+						if deck_value is CardData and deck_value != null:
+							snapshot["deck"].append(str((deck_value as CardData).database_id))
+					if is_instance_valid(hand):
+						for hand_value in hand.cards:
+							if is_instance_valid(hand_value) and hand_value.data != null:
+								var hand_source := hand_value.source_data if hand_value.source_data != null else hand_value.data
+								snapshot["hand"].append(str(hand_source.database_id))
+					for dead_value in _dead_player_card_datas:
+						if dead_value != null:
+							snapshot["dead"].append(str((dead_value as CardData).database_id))
+					for p_index in range(player_slots.size()):
+						var p_card: Card = player_slots[p_index].current_card if is_instance_valid(player_slots[p_index]) else null
+						snapshot["player_board"].append(_survival_capture_player_card(p_card))
+					for e_index in range(enemy_slots.size()):
+						var e_card: Card = enemy_slots[e_index].current_card if is_instance_valid(enemy_slots[e_index]) else null
+						snapshot["enemy_board"].append(_survival_capture_enemy_card(e_card))
+					for hand_data in enemy_hand:
+						if hand_data != null:
+							snapshot["enemy_hand"].append(_survival_capture_enemy_data(hand_data))
+					for deck_data in enemy_deck:
+						if deck_data != null:
+							snapshot["enemy_deck"].append(_survival_capture_enemy_data(deck_data))
+					return snapshot
+
+# --- ВОССТАНОВЛЕНИЕ -------------------------------------------------------------
+
+func _survival_apply_saved_data(card: Card, state: Dictionary) -> void:
+					if not is_instance_valid(card) or card.data == null:
+						return
+					card.data.attack = int(state.get("attack", card.data.attack))
+					card.data.defense = int(state.get("defense", card.data.defense))
+					card.data.def_front = int(state.get("front", card.data.def_front))
+					card.data.def_top = int(state.get("top", card.data.def_top))
+					card.data.def_back = int(state.get("back", card.data.def_back))
+					var traits: Array = []
+					for trait_value in state.get("traits", []):
+						traits.append(int(trait_value))
+					card.data.card_traits = traits
+
+# Активная команда на карте: обложки команды, id, бонус (статы уже сохранены в данных).
+func _survival_apply_saved_team(card: Card, state: Dictionary) -> void:
+					var team_id := str(state.get("team_id", ""))
+					if team_id.is_empty() or not is_instance_valid(card):
+						return
+					var covers: Variant = {}
+					for team in _team_definitions:
+						if is_instance_valid(team) and str(team.get("team_id")) == team_id:
+							covers = team.get("alternate_covers")
+							break
+					card.set_meta("active_team_title", str(state.get("team_title", "")))
+					# v82: set_team_effect с ПУСТЫМИ бонусами не меняет статы — только арт и id команды.
+					card.set_team_effect(team_id, {}, covers, true)
+					card.active_team_bonus_values = (state.get("team_bonuses", {}) as Dictionary).duplicate(true)
+
+func _survival_connect_board_signals(card: Card, is_enemy: bool) -> void:
+					card.set_meta("battle_rmb_click_mode", true)   # v137: мышь2 — клик-переключение
+					card.can_drag = true
+					card.preview_show.connect(_show_preview)
+					card.preview_hide.connect(_hide_preview)
+					card.drag_started.connect(_on_card_drag_started)
+					card.drag_ended.connect(_on_card_drag_ended)
+					card.pressed.connect(_on_card_single_click)
+					card.double_clicked.connect(_on_card_double_click)
+					card.heal_dropped_on_me.connect(_on_heal_dropped)
+					card.mouse_filter = Control.MOUSE_FILTER_PASS if is_enemy else Control.MOUSE_FILTER_STOP
+
+func _survival_seat_card(card: Card, slot: Slot, is_enemy: bool) -> void:
+					slot.add_child(card)
+					slot.current_card = card
+					card.top_level = false
+					card.z_as_relative = true
+					card.z_index = 0
+					card.position = Vector2.ZERO
+					card.rotation = 0.0
+					card.scale = Vector2.ONE
+					card.is_on_board = true
+					card.set_board_mode()
+					_survival_connect_board_signals(card, is_enemy)
+
+func _survival_restore_player_card(state: Dictionary, slot: Slot) -> Card:
+					var base := CardDatabase.get_player_card_by_id(str(state.get("id", "")))
+					if base == null or not is_instance_valid(slot):
+						return null
+					var card := Card.new()
+					card.setup(base, false, false, false, clampi(int(state.get("level", 1)), 1, 3))
+					_survival_apply_saved_data(card, state)
+					card.current_attack = int(state.get("cur_attack", card.data.attack))
+					card.current_front = int(state.get("cur_front", card.data.def_front))
+					card.current_top = int(state.get("cur_top", card.data.def_top))
+					card.current_back = int(state.get("cur_back", card.data.def_back))
+					card.is_dirty_top = bool(state.get("dirty_top", false))
+					card.is_dirty_front = bool(state.get("dirty_front", false))
+					card.is_dirty_back = bool(state.get("dirty_back", false))
+					card.is_water_shield_front = bool(state.get("water_front", false))
+					card.is_water_shield_back = bool(state.get("water_back", false))
+					card.auto_locked = (state.get("auto_locked", {}) as Dictionary).duplicate(true)
+					card.stun_turns = int(state.get("stun", 0))
+					if card.stun_turns > 0:
+						# v182: номер фазы — ТЕКУЩИЙ (серийные номера в новом бою начинаются с 0):
+						# стан держится до конца ближайшей фазы врага после продолжения.
+						card.set_meta("kill_bonus_stun_phase", _kill_mark_phase_serial)
+					var bonus_attack := int(state.get("bonus_attack", 0))
+					if bonus_attack > 0:
+						card.set_meta("kill_bonus_attack", bonus_attack)
+					_survival_apply_saved_team(card, state)
+					var copy_uid := int(state.get("uid", 0))
+					if copy_uid > 0:
+						card.set_meta("battle_copy_uid", copy_uid)
+					card.played_turn = int(state.get("played_turn", -1))
+					var stunned: Array[int] = []
+					for e_index_value in state.get("stunned_enemies", []):
+						stunned.append(int(e_index_value))
+					card.stunned_enemies = stunned
+					card.received_play_experience = true
+					_survival_seat_card(card, slot, false)
+					card.update_stats()
+					return card
+
+func _survival_restore_enemy_card(state: Dictionary, slot: Slot) -> Card:
+					var base := CardDatabase.get_enemy_card_by_id(str(state.get("id", "")))
+					if base == null or not is_instance_valid(slot):
+						return null
+					var data := base.duplicate(true) as CardData
+					if data == null:
+						return null
+					var card := Card.new()
+					card.setup(data, false, false, true)
+					_survival_apply_saved_data(card, state)
+					card.current_attack = int(state.get("cur_attack", card.data.attack))
+					card.current_defense = int(state.get("cur_hp", card.data.defense))
+					card.stun_turns = int(state.get("stun", 0))
+					card.is_enraged = bool(state.get("enraged", false))
+					_survival_apply_saved_team(card, state)
+					var mark_raw: Variant = state.get("mark", {})
+					if mark_raw is Dictionary and not (mark_raw as Dictionary).is_empty():
+						card.set_kill_mark(str((mark_raw as Dictionary).get("effect", "")), int((mark_raw as Dictionary).get("turns", 0)), bool((mark_raw as Dictionary).get("positive", true)))
+					_survival_seat_card(card, slot, true)
+					card.update_stats()
+					return card
+
+func _survival_enemy_data_from(entry: Variant) -> CardData:
+					if not (entry is Dictionary):
+						return null
+					var base := CardDatabase.get_enemy_card_by_id(str((entry as Dictionary).get("id", "")))
+					if base == null:
+						return null
+					var data := base.duplicate(true) as CardData
+					if data == null:
+						return null
+					data.attack = int((entry as Dictionary).get("attack", base.attack))
+					data.defense = int((entry as Dictionary).get("defense", base.defense))
+					return data
+
+# Восстановление боя из снимка: рука → стол → связи/месть → колоды врага → интерфейс.
+func _survival_restore_from(snapshot: Dictionary) -> void:
+					var overrides_raw: Variant = snapshot.get("level_overrides", {})
+					if overrides_raw is Dictionary:
+						Global.deck_card_level_overrides = (overrides_raw as Dictionary).duplicate(true)
+					var copies_raw: Variant = snapshot.get("copy_overrides", {})
+					if copies_raw is Dictionary:
+						Global.deck_card_copy_uids = (copies_raw as Dictionary).duplicate(true)
+					turn = maxi(0, int(snapshot.get("turn", 1)))
+					player_energy = maxi(0, int(snapshot.get("energy", 0)))
+					_survival_phase = maxi(1, int(snapshot.get("phase", 1)))
+					_survival_enemy_turns = maxi(0, int(snapshot.get("enemy_turns", 0)))
+					_survival_turns_survived = maxi(0, int(snapshot.get("turns_survived", turn)))
+					var activated_raw: Variant = snapshot.get("activated", {})
+					if activated_raw is Dictionary:
+						_activated_team_sides = (activated_raw as Dictionary).duplicate(true)
+					var deployed_raw: Variant = snapshot.get("deployed", {})
+					if deployed_raw is Dictionary:
+						_team_deployed_sides = (deployed_raw as Dictionary).duplicate(true)
+					var perks_raw: Variant = snapshot.get("team_perks", {})
+					if perks_raw is Dictionary:
+						_team_member_perk_cards = (perks_raw as Dictionary).duplicate(true)
+					# Рука (порядок как был).
+					if is_instance_valid(hand):
+						for hand_id_value in snapshot.get("hand", []):
+							var hand_data := CardDatabase.get_player_card_by_id(str(hand_id_value))
+							if hand_data == null:
+								continue
+							var hand_card := Card.new()
+							hand_card.setup(hand_data, false, false, false, Global.get_deck_card_battle_level(hand_data))
+							var hand_uid := Global.get_deck_card_copy_uid(hand_data)
+							if hand_uid > 0:
+								hand_card.set_meta("battle_copy_uid", hand_uid)
+							hand.add_card(hand_card)
+					# Стол.
+					var saved_player_board: Array = snapshot.get("player_board", [])
+					var saved_enemy_board: Array = snapshot.get("enemy_board", [])
+					for p_index in range(mini(player_slots.size(), saved_player_board.size())):
+						var p_state: Variant = saved_player_board[p_index]
+						if p_state is Dictionary and not (p_state as Dictionary).is_empty():
+							_survival_restore_player_card(p_state as Dictionary, player_slots[p_index])
+					for e_index in range(mini(enemy_slots.size(), saved_enemy_board.size())):
+						var e_state: Variant = saved_enemy_board[e_index]
+						if e_state is Dictionary and not (e_state as Dictionary).is_empty():
+							_survival_restore_enemy_card(e_state as Dictionary, enemy_slots[e_index])
+					# Связи и «месть» — когда все карты на местах.
+					for p_index in range(mini(player_slots.size(), saved_player_board.size())):
+						var p_state: Variant = saved_player_board[p_index]
+						if not (p_state is Dictionary):
+							continue
+						var p_card := player_slots[p_index].current_card
+						if not is_instance_valid(p_card):
+							continue
+						p_card.connections = ((p_state as Dictionary).get("conns", {}) as Dictionary).duplicate(true)
+						p_card.update_defense_label()
+						p_card.update_stats()
+					for e_index in range(mini(enemy_slots.size(), saved_enemy_board.size())):
+						var e_state: Variant = saved_enemy_board[e_index]
+						if not (e_state is Dictionary):
+							continue
+						var e_card := enemy_slots[e_index].current_card
+						if not is_instance_valid(e_card):
+							continue
+						e_card.connections = ((e_state as Dictionary).get("conns", {}) as Dictionary).duplicate(true)
+						var grudge_index := int((e_state as Dictionary).get("grudge", -1))
+						if grudge_index >= 0 and grudge_index < player_slots.size() and is_instance_valid(player_slots[grudge_index].current_card):
+							e_card.grudge_stunner = player_slots[grudge_index].current_card
+						e_card.update_stats()
+					# Колода и рука врага (выживание: масштабированные копии).
+					enemy_hand.clear()
+					for hand_entry_value in snapshot.get("enemy_hand", []):
+						var hand_enemy := _survival_enemy_data_from(hand_entry_value)
+						if hand_enemy != null:
+							enemy_hand.append(hand_enemy)
+					enemy_deck.clear()
+					for deck_entry_value in snapshot.get("enemy_deck", []):
+						var deck_enemy := _survival_enemy_data_from(deck_entry_value)
+						if deck_enemy != null:
+							enemy_deck.append(deck_enemy)
+					_dead_player_card_datas.clear()
+					for dead_id_value in snapshot.get("dead", []):
+						var dead_data := CardDatabase.get_player_card_by_id(str(dead_id_value))
+						if dead_data != null:
+							_dead_player_card_datas.append(dead_data)
+					# Начало хода игрока — как после раздачи.
+					_check_stan_validity()
+					_kill_bonus_recover_stuns()
+					_update_lines_and_auras()
+					_refresh_all_card_status_chips()
+					turn_lbl.text = LocX.t("battle_turn") + str(turn)
+					log_lbl.text = LocX.t("survival_resumed_log_d") % turn
+					_update_enemy_hand_ui()
+					_refresh_ui()
+					if is_instance_valid(end_turn_btn):
+						end_turn_btn.disabled = false
+					_survival_turn_snapshot = _survival_capture_snapshot()
+					_busy = false
 # ========== ХОД ВРАГА ==========
 
 func _enemy_play() -> void:
@@ -10087,10 +11124,28 @@ func _show_survival_phase_banner(phase_index: int) -> void:
 				label.add_theme_constant_override("outline_size", 12)
 				label.modulate.a = 0.0
 				layer.add_child(label)
+				# v182: под фазой — накопленная награда за прожитые ходы.
+				var reward_label := Label.new()
+				reward_label.text = _survival_reward_now_text()
+				reward_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				reward_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+				reward_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+				reward_label.offset_top = -150.0
+				reward_label.offset_bottom = -110.0
+				reward_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+				reward_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				reward_label.add_theme_font_size_override("font_size", 34)
+				reward_label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.5))
+				reward_label.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.06, 0.92))
+				reward_label.add_theme_constant_override("outline_size", 8)
+				reward_label.modulate.a = 0.0
+				layer.add_child(reward_label)
 				var tween := create_tween()
 				tween.tween_property(label, "modulate:a", 1.0, 0.35)
+				tween.parallel().tween_property(reward_label, "modulate:a", 1.0, 0.35)
 				tween.tween_interval(1.5)
 				tween.tween_property(label, "modulate:a", 0.0, 0.7)
+				tween.parallel().tween_property(reward_label, "modulate:a", 0.0, 0.5)
 				tween.tween_callback(layer.queue_free)
 
 # v49: выложить КАРТУ противника в свободный слот (выбор места с учётом
@@ -10156,6 +11211,7 @@ func _deploy_enemy_card_data(data: CardData) -> bool:
 				c.pressed.connect(_on_card_single_click)
 				c.double_clicked.connect(_on_card_double_click)
 				c.heal_dropped_on_me.connect(_on_heal_dropped)
+				_kill_mark_try_assign(c)   # v181: метка убийства (шанс по режиму)
 				empty_slot.add_child(c); c.position = Vector2.ZERO; c.scale = Vector2.ONE; empty_slot.current_card = c
 				_refresh_teams_on_table()
 				c.play_card_sfx("play", "card_play")
@@ -10466,6 +11522,9 @@ func _show_death_blood_effect(card: Card) -> void:
 	card.add_child(blood)
 
 func _kill_enemy_card(card: Card, slot: Slot, flank_source: Card = null, killer_card: Card = null, killer_zone: String = "") -> void:
+				# v181: МЕТКА УБИЙСТВА — эффект при смерти (пока враг ещё на столе); метка тратится.
+				_kill_mark_trigger(card, killer_card if is_instance_valid(killer_card) else flank_source)
+				card.clear_kill_mark()
 				_remove_flank_connections_for_card(card)
 				card.set_dead_visual()
 				var e_idx = enemy_slots.find(slot)
@@ -10568,10 +11627,22 @@ func _kill_enemy_card(card: Card, slot: Slot, flank_source: Card = null, killer_
 							card.modulate = dead_tint
 				)
 
+# v182: строка награды выживания «на сейчас» — одна формула с экраном результата.
+func _survival_reward_now_text() -> String:
+				var breakdown := Global.survival_reward_breakdown(_survival_turns_survived, _survival_phase)
+				var line: String = LocX.t("survival_reward_now_line_d_d") % [int(breakdown.get("bbucks", 0)), int(breakdown.get("material", 0))]
+				var pack_rarity := int(breakdown.get("pack_rarity", -1))
+				if pack_rarity >= 0:
+					line += " · " + LocX.t("survival_resume_pack_s") % LocX.t(["common_2", "silver_2", "gold_2"][clampi(pack_rarity, 0, 2)])
+				return line
+
 func _combat_phase() -> void:
 				_combat_phase_active = true
+				_kill_mark_phase_serial += 1   # v182: фаза врага началась (стан метки живёт до её конца)
 				log_lbl.text = LocX.t("battle_log_battle")
 				_append_battle_journal_entry(LocX.t("round_d_battle_start") % maxi(1, turn), "round")
+				if _survival_active:   # v182: в выживании рядом с раундом — накопленная награда
+					_append_battle_journal_entry(_survival_reward_now_text(), "info")
 				_clear_visuals()
 
 				var heals: Array = heal_connections.duplicate(true)
@@ -10994,6 +12065,27 @@ func _get_front_defense_anchor(card: Card) -> Vector2:
 # выбор по зонам, затем рекурсивный поиск по всей папке attacks; совсем пусто
 # — остаётся стандартная картинка (обложка). v120: ПОВОРОТ КАРТЫ ВОЗВРАЩЁН —
 # картинка из подпапки horizontal ЛОЖИТ КАРТУ НА БОК (см. в функции).
+func _prime_attack_images_for_decks() -> void:
+				# v180: картинки атак всех карт боя (колода игрока + колода противника)
+				# уходят в фоновую расшифровку (CardDatabase.prime_attack_images_warmup).
+				# Своя папка атак — у каждой карты, папка арта — у участников команд
+				# (та же пара «id команды + название», что в _apply_attack_photo).
+				for deck_index in range(player_deck.size()):
+					_prime_attack_images_for_data(player_deck[deck_index])
+				for deck_index in range(enemy_deck.size()):
+					_prime_attack_images_for_data(enemy_deck[deck_index])
+
+func _prime_attack_images_for_data(card_data: CardData) -> void:
+				if card_data == null:
+					return
+				CardDatabase.prime_attack_images_warmup(card_data, "", "")
+				for team in _team_definitions:
+					if not is_instance_valid(team):
+						continue
+					var member_ids: Variant = team.get("member_card_ids")
+					if member_ids is PackedStringArray and (member_ids as PackedStringArray).has(str(card_data.database_id)):
+						CardDatabase.prime_attack_images_warmup(card_data, str(team.get("team_id")), str(team.get("title")))
+
 func _apply_attack_photo(card: Card, zones: Array, preferred_folder: String = "", allow_rotation: bool = true) -> Dictionary:
 	if not is_instance_valid(card) or card == null or card.data == null:
 		return {}
@@ -11912,9 +13004,11 @@ func _apply_multi_defense_group_damage(attacker: Card, defender: Card, zone: Str
 
 				var counter_calculation: Dictionary = _calculate_damage_breakdown(float(defender.current_attack) * _casino_crit_multiplier(defender, attacker), [
 						{"label": LocX.t("total_counterattack_multiplier"), "multiplier": _combat_value("counter_attack_multiplier", 1.0), "floor_after": false},
-						{"label": LocX.t("link_attack_modifier"), "multiplier": float(modifiers["atk"]), "floor_after": true}
+						{"label": LocX.t("link_attack_modifier"), "multiplier": float(modifiers["atk"]), "floor_after": true},
+						{"label": LocX.t("kill_mark_stun_step"), "multiplier": _kill_bonus_counter_factor(defender), "floor_after": true}   # v181
 				])
 				var counter_damage: int = int(counter_calculation["amount"])
+				_kill_bonus_note_suppressed_counter(defender)   # v181
 				# v141: перки дамагера «ФОКУС»/«ВЕЕР» — по целям контратак раунда.
 				counter_damage += int(_casino_counter_target_bonus(defender, attacker))
 				if counter_damage > 0:
@@ -12134,7 +13228,7 @@ func _perform_multi_defense_attack_group(group: Dictionary) -> void:
 							if is_instance_valid(enemy_slot):
 								if is_instance_valid(defender):
 									defender.gain_action_experience("enemy_killed")
-								_kill_enemy_card(attacker, enemy_slot)
+								_kill_enemy_card(attacker, enemy_slot, null, defender)   # v181: убийца — защитница группы
 
 				# Release deferred death only after every attacker has completed and been
 				# removed if defeated. Now the check sees the final defense/link state.
@@ -12300,7 +13394,7 @@ func _phase_enemy_attacks() -> void:
 							if active_zones.is_empty() and is_instance_valid(target_p) and not _is_card_dead(target_p):
 								_append_battle_journal_entry(LocX.t("casino_journal_zone_empty"), "info")
 							var raised_defense_hit := planned_zone == "front" and _has_raised_defense_connection(target_p, e_idx)
-							var has_booby_traps: bool = target_p.data != null and target_p.data.card_traits.has(CardData.CardTrait.BOOBY_TRAPS) and not planned_zone.is_empty()
+							var has_booby_traps: bool = target_p.data != null and target_p.data.card_traits.has(CardData.CardTrait.BOOBY_TRAPS) and not planned_zone.is_empty() and target_p.stun_turns <= 0   # v182: в стане ловушки не срабатывают
 							var booby_trap_hit := false
 							var booby_avoids_damage := false
 							var booby_counter_triggers := false
@@ -12547,9 +13641,11 @@ func _phase_enemy_attacks() -> void:
 							var killing_card: Card = null
 							var counter_calculation := _calculate_damage_breakdown(float(target_p.current_attack) * _casino_crit_multiplier(target_p, e_card), [
 								{"label": LocX.t("total_counterattack_multiplier"), "multiplier": _combat_value("counter_attack_multiplier", 1.0), "floor_after": false},
-								{"label": LocX.t("link_attack_modifier"), "multiplier": float(mods["atk"]), "floor_after": true}
+								{"label": LocX.t("link_attack_modifier"), "multiplier": float(mods["atk"]), "floor_after": true},
+								{"label": LocX.t("kill_mark_stun_step"), "multiplier": _kill_bonus_counter_factor(target_p), "floor_after": true}   # v181
 							])
 							var counter := int(counter_calculation["amount"])
+							_kill_bonus_note_suppressed_counter(target_p)   # v181
 							# v141: перки дамагера «ФОКУС»/«ВЕЕР» — бонус по целям контратак раунда.
 							counter += _casino_counter_target_bonus(target_p, e_card)
 							if booby_trap_hit and not booby_counter_triggers:
@@ -12918,6 +14014,9 @@ func _show_end_game_ui(is_win: bool) -> void:
 				# v29: одноразовость модификаторов — после боя они снимаются.
 				Global.consume_all_card_battle_modifiers(_used_modifier_keys)
 				_result_screen_opened = true
+				# v181: выживание закончено — сохранённый забег больше не предлагать к продолжению.
+				if _survival_active:
+					Global.clear_survival_save()
 				_result_transition_started = false
 				_busy = false
 				_battle_over = true
@@ -13245,49 +14344,11 @@ func _grant_battle_rewards(is_win: bool) -> Dictionary:
 # v179: НАГРАДА ЗА ВЫЖИВАНИЕ. B$ = за ход × прожито ходов + за фазу × (фаза − 1);
 # материя — по той же формуле (свои коэффициенты); пак — за достигнутую фазу
 # (обычный с 3-й, серебряный с 5-й, золотой с 7-й). Все числа — Global.SURVIVAL_BATTLE.
+# v181: формула и начисление вынесены в Global.grant_survival_rewards — одна на
+# экран результата, завершение «в любой момент» и пункт меню (и убрано затенение
+# члена CanvasItem.material локальной переменной). Здесь — фрагмент за погибшие карты.
 func _survival_grant_rewards() -> Dictionary:
-	var params: Dictionary = Global.SURVIVAL_BATTLE
-	var turns := maxi(0, _survival_turns_survived)
-	var phase_bonus := maxi(0, _survival_phase - 1)
-	var bbucks := int(params.get("reward_bbucks_per_turn", 8)) * turns + int(params.get("reward_bbucks_per_phase", 25)) * phase_bonus
-	var material := int(params.get("reward_material_per_turn", 1)) * turns + int(params.get("reward_material_per_phase", 3)) * phase_bonus
-	var pack_rarity := -1
-	if _survival_phase >= int(params.get("pack_phase_gold", 7)):
-		pack_rarity = 2
-	elif _survival_phase >= int(params.get("pack_phase_silver", 5)):
-		pack_rarity = 1
-	elif _survival_phase >= int(params.get("pack_phase_common", 3)):
-		pack_rarity = 0
-	if bbucks > 0:
-		Global.add_player_bbucks(bbucks)
-	if material > 0:
-		Global.add_player_material(material)
-	if pack_rarity >= 0:
-		Global.add_player_pack(pack_rarity, 1)
-	# v23: фрагмент за погибшие карты — как при поражении в обычном бое.
-	var fragment_card: CardData = null
-	var fragment_total := 0
-	if not _dead_player_card_datas.is_empty():
-		var fragment_result: Dictionary = Global.award_defeat_fragment()
-		if bool(fragment_result.get("awarded", false)):
-			fragment_card = fragment_result.get("card") as CardData
-			fragment_total = maxi(1, int(fragment_result.get("fragments", 1)))
-	return {
-		"dead_count": 0,
-		"dead_bbucks": 0,
-		"dead_matter": 0,
-		"alive_count": 0,
-		"alive_bbucks": 0,
-		"alive_matter": 0,
-		"total_bbucks": bbucks,
-		"total_matter": material,
-		"pack": false,
-		"buck_boost": false,
-		"fragment_card": fragment_card,
-		"fragments": fragment_total,
-		"mission_rewards": [],
-		"survival": {"turns": turns, "phase": _survival_phase, "bbucks": bbucks, "material": material, "pack_rarity": pack_rarity},
-	}
+				return Global.grant_survival_rewards(_survival_turns_survived, _survival_phase, _dead_player_card_datas.size())
 
 # --- v49: НАГРАДЫ МИССИИ — СПИСОК (выдача и показ) ----------------------------
 func _mission_rewards_list(mission_dict: Dictionary) -> Array:

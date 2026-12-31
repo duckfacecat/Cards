@@ -264,6 +264,10 @@ func _handle_menu_action(action_name: String) -> void:
 		# v179: ВЫЖИВАНИЕ — тот же экран выбора карт, что и перед обычным боем
 		# (DeckBuilder), но бой идёт по правилам выживания (см. Battle.gd).
 		"survival":
+			# v181: есть сохранённое выживание — продолжить с того же хода или завершить с наградой.
+			if Global.has_survival_save():
+				_show_survival_resume_dialog()
+				return
 			Global.battle_mode = "survival"
 			_change_scene("res://DeckBuilder.tscn")
 		"shop":
@@ -698,3 +702,144 @@ func _skip_intro() -> void:
 		return
 	AudioManager.play_sfx("click")
 	_stop_intro()
+
+# v181: СОХРАНЁННОЕ ВЫЖИВАНИЕ — пункт «ВЫЖИВАНИЕ» предлагает продолжить с того же
+# хода (Battle.gd восстанавливает снимок) или завершить забег с наградой.
+var _survival_dialog_layer: Control = null
+
+func _show_survival_resume_dialog() -> void:
+	if _survival_dialog_layer != null and is_instance_valid(_survival_dialog_layer):
+		return
+	var dialog_layer := Control.new()
+	dialog_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dialog_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dialog_layer.z_index = 120
+	var dim := Panel.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	var dim_style := StyleBoxFlat.new()
+	dim_style.bg_color = ThemeManager.backdrop_color(0.45)
+	dim_style.set_border_width_all(0)
+	dim_style.set_corner_radius_all(0)
+	dim.add_theme_stylebox_override("panel", dim_style)
+	dialog_layer.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dialog_layer.add_child(center)
+	var panel := PanelContainer.new()
+	var panel_bg := ThemeManager.c("panel")
+	panel_bg.a = 0.98
+	panel.add_theme_stylebox_override("panel", Global.make_metallic_stylebox(panel_bg, ThemeManager.c("accent"), 2, 12, 12))
+	center.add_child(panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 12)
+	column.custom_minimum_size = Vector2(420, 0)
+	panel.add_child(column)
+	var title := Label.new()
+	title.text = LocX.t("survival_resume_title")
+	UiStyle.style_heading(title, 22)
+	title.add_theme_color_override("font_color", ThemeManager.c("accent"))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	column.add_child(title)
+	var saved_turns := int(Global.survival_save.get("turns_survived", 0))
+	var saved_phase := int(Global.survival_save.get("phase", 1))
+	var body := Label.new()
+	body.text = LocX.t("survival_resume_body_d_d") % [saved_turns, saved_phase]
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.custom_minimum_size = Vector2(390, 0)
+	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiStyle.style_muted(body, 15)
+	body.add_theme_color_override("font_color", ThemeManager.c("text"))
+	column.add_child(body)
+	var breakdown := Global.survival_reward_breakdown(saved_turns, saved_phase)
+	var reward_line: String = LocX.t("survival_resume_reward_d_d") % [int(breakdown.get("bbucks", 0)), int(breakdown.get("material", 0))]
+	var pack_rarity := int(breakdown.get("pack_rarity", -1))
+	if pack_rarity >= 0:
+		reward_line += " · " + LocX.t("survival_resume_pack_s") % LocX.t(["common_2", "silver_2", "gold_2"][clampi(pack_rarity, 0, 2)])
+	var reward_label := Label.new()
+	reward_label.text = reward_line
+	reward_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	reward_label.custom_minimum_size = Vector2(390, 0)
+	reward_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiStyle.style_muted(reward_label, 14)
+	reward_label.add_theme_color_override("font_color", ThemeManager.c("accent"))
+	column.add_child(reward_label)
+	var make_dialog_button := func(text_value: String, callback: Callable):
+		var btn := Button.new()
+		btn.text = text_value
+		btn.custom_minimum_size = Vector2(360, 46)
+		btn.add_theme_font_size_override("font_size", 18)
+		btn.pressed.connect(func():
+			AudioManager.play_sfx("click")
+			callback.call()
+		)
+		column.add_child(btn)
+	make_dialog_button.call(LocX.t("survival_resume_continue_d_d") % [saved_turns, saved_phase], _survival_dialog_resume)
+	make_dialog_button.call(LocX.t("survival_resume_finish"), _survival_dialog_finish_with_reward)
+	make_dialog_button.call(LocX.t("cancel_2"), _close_survival_dialog)
+	add_child(dialog_layer)
+	_survival_dialog_layer = dialog_layer
+
+func _close_survival_dialog() -> void:
+	if _survival_dialog_layer != null and is_instance_valid(_survival_dialog_layer):
+		_survival_dialog_layer.queue_free()
+	_survival_dialog_layer = null
+
+# Продолжить: снимок остаётся в Global, колоду/копии восстанавливает Battle.gd.
+func _survival_dialog_resume() -> void:
+	_close_survival_dialog()
+	Global.battle_mode = "survival"
+	# v100: как перед обычным боем — чистые флаги миссии/забега.
+	Global.campaign_mission = {}
+	Global.battle_player_deck_override.clear()
+	Global.casino_battle_active = false
+	Global.casino_battle_meta = {}
+	_open_battle_scene()
+
+# Завершить сохранённый забег с наградой (та же формула, что в бою).
+func _survival_dialog_finish_with_reward() -> void:
+	var snapshot := Global.take_survival_snapshot()
+	var dead_raw: Variant = snapshot.get("dead", [])
+	var reward := Global.grant_survival_rewards(int(snapshot.get("turns_survived", 0)), int(snapshot.get("phase", 1)), (dead_raw as Array).size() if dead_raw is Array else 0)
+	_close_survival_dialog()
+	_show_toast(LocX.t("survival_finished_toast_d_d") % [int(reward.get("total_bbucks", 0)), int(reward.get("total_matter", 0))])
+
+func _open_battle_scene() -> bool:
+	var packed_scene: PackedScene = null
+	if ResourceLoader.load_threaded_get_status("res://battle.tscn") == ResourceLoader.THREAD_LOAD_LOADED:
+		packed_scene = ResourceLoader.load_threaded_get("res://battle.tscn")
+	var error := OK
+	if packed_scene != null:
+		error = get_tree().change_scene_to_packed(packed_scene)
+	else:
+		error = get_tree().change_scene_to_file("res://battle.tscn")
+	if error != OK:
+		push_error("Не удалось открыть бой выживания: %s" % error_string(error))
+		return false
+	return true
+
+# v181: короткое сообщение поверх меню (награда за завершённый забег).
+func _show_toast(text_value: String) -> void:
+	var toast := PanelContainer.new()
+	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast.z_index = 300
+	var panel_bg := ThemeManager.c("panel")
+	panel_bg.a = 0.96
+	toast.add_theme_stylebox_override("panel", Global.make_metallic_stylebox(panel_bg, ThemeManager.c("accent"), 2, 10, 10))
+	var label := Label.new()
+	label.text = text_value
+	UiStyle.style_heading(label, 18)
+	label.add_theme_color_override("font_color", ThemeManager.c("accent"))
+	toast.add_child(label)
+	add_child(toast)
+	await get_tree().process_frame
+	if not is_instance_valid(toast):
+		return
+	toast.position = Vector2((size.x - toast.size.x) * 0.5, 90.0)
+	var tween := create_tween()
+	tween.tween_interval(5.0)
+	tween.tween_property(toast, "modulate:a", 0.0, 0.8)
+	tween.tween_callback(toast.queue_free)
+
+

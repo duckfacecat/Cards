@@ -116,6 +116,32 @@ func _ready() -> void:
 	make_btn.call("menu_collection", _open_collection, "pause_menu.button.collection")
 	make_btn.call("menu_settings", _open_settings, "pause_menu.button.settings")
 	make_btn.call("pause_menu", _on_menu_pressed, "pause_menu.button.menu")
+	# v181: ВЫЖИВАНИЕ — завершить забег с наградой в любой момент хода игрока.
+	var battle_node := get_parent()
+	var survival_active: bool = battle_node != null and battle_node.has_method("is_survival_battle") and bool(battle_node.call("is_survival_battle"))
+	if survival_active:
+		var finish_btn := Button.new()
+		finish_btn.name = "PauseMenuSurvivalFinish"
+		finish_btn.text = _btn_text("survival_finish_now")
+		finish_btn.custom_minimum_size = Vector2(250, 60)
+		finish_btn.add_theme_font_size_override("font_size", 22)
+		# Во время анимаций боя ход не окончен — завершить нельзя (кнопка вернётся в следующей паузе).
+		finish_btn.disabled = not (battle_node.has_method("can_finish_survival_now") and bool(battle_node.call("can_finish_survival_now")))
+		finish_btn.pressed.connect(func():
+			AudioManager.play_sfx("click")
+			_on_survival_finish_pressed()
+		)
+		vb.add_child(finish_btn)
+		Global.register_ui_element(finish_btn, "pause_menu.button.survival_finish")
+		var survival_hint := Label.new()
+		survival_hint.name = "PauseMenuSurvivalHint"
+		survival_hint.text = LocX.t("survival_pause_hint")
+		survival_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		survival_hint.custom_minimum_size = Vector2(260, 0)
+		survival_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		UiStyle.style_muted(survival_hint, 13)
+		vb.add_child(survival_hint)
+		Global.register_ui_element(survival_hint, "pause_menu.survival_hint")
 
 	# v29: переключатель темы ИЗ МЕНЮ ПАУЗЫ УБРАН — смена темы осталась
 	# только в меню настроек. Тема применяется к паузе при создании
@@ -244,9 +270,99 @@ func _on_continue_pressed() -> void:
 	queue_free()
 
 func _on_restart_pressed() -> void:
+	# v181: «НАЧАТЬ ЗАНОВО» в выживании — новый забег: сохранённый старый не продолжается.
+	var battle_node := get_parent()
+	if battle_node != null and battle_node.has_method("survival_clear_snapshot"):
+		battle_node.call("survival_clear_snapshot")
 	get_tree().paused = false
 	get_tree().reload_current_scene() # <--- ПЕРЕЗАПУСК ТЕКУЩЕЙ СЦЕНЫ БОЯ
 
 func _on_menu_pressed() -> void:
+	# v181: выживание сохраняется — продолжение с того же хода из пункта «ВЫЖИВАНИЕ».
+	var battle_node := get_parent()
+	if battle_node != null and battle_node.has_method("survival_store_snapshot"):
+		battle_node.call("survival_store_snapshot")
 	get_tree().paused = false
 	get_tree().change_scene_to_file("res://MainMenu.tscn")
+
+# v181: ВЫЖИВАНИЕ — «ЗАВЕРШИТЬ И ЗАБРАТЬ НАГРАДУ» в любой момент хода игрока.
+var _survival_finish_layer: Control = null
+
+func _on_survival_finish_pressed() -> void:
+	var battle_node := get_parent()
+	if battle_node == null or not battle_node.has_method("can_finish_survival_now") or not bool(battle_node.call("can_finish_survival_now")):
+		return
+	_show_survival_finish_confirm()
+
+func _show_survival_finish_confirm() -> void:
+	if _survival_finish_layer != null and is_instance_valid(_survival_finish_layer):
+		return
+	var confirm_layer := Control.new()
+	confirm_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	confirm_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	confirm_layer.z_index = 120
+	var dim := Panel.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	var dim_style := StyleBoxFlat.new()
+	dim_style.bg_color = ThemeManager.backdrop_color(0.45)
+	dim_style.set_border_width_all(0)
+	dim_style.set_corner_radius_all(0)
+	dim.add_theme_stylebox_override("panel", dim_style)
+	confirm_layer.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	confirm_layer.add_child(center)
+	var panel := PanelContainer.new()
+	var panel_bg := ThemeManager.c("panel")
+	panel_bg.a = 0.98
+	panel.add_theme_stylebox_override("panel", Global.make_metallic_stylebox(panel_bg, ThemeManager.c("accent"), 2, 12, 12))
+	center.add_child(panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 10)
+	column.custom_minimum_size = Vector2(400, 0)
+	panel.add_child(column)
+	var title := Label.new()
+	title.text = LocX.t("survival_finish_confirm_title")
+	UiStyle.style_heading(title, 20)
+	title.add_theme_color_override("font_color", ThemeManager.c("accent"))
+	column.add_child(title)
+	var body := Label.new()
+	body.text = LocX.t("survival_finish_confirm_body_d_d") % [int(Global.survival_save.get("turns_survived", 0)), int(Global.survival_save.get("phase", 1))]
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.custom_minimum_size = Vector2(370, 0)
+	UiStyle.style_muted(body, 16)
+	body.add_theme_color_override("font_color", ThemeManager.c("text"))
+	column.add_child(body)
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 12)
+	column.add_child(buttons)
+	var yes_button := Button.new()
+	yes_button.text = LocX.t("survival_finish_confirm_yes")
+	yes_button.custom_minimum_size = Vector2(200, 42)
+	yes_button.pressed.connect(_confirm_survival_finish)
+	buttons.add_child(yes_button)
+	var no_button := Button.new()
+	no_button.text = LocX.t("cancel_2")
+	no_button.custom_minimum_size = Vector2(130, 42)
+	no_button.pressed.connect(_close_survival_finish_confirm)
+	buttons.add_child(no_button)
+	add_child(confirm_layer)
+	_survival_finish_layer = confirm_layer
+
+func _close_survival_finish_confirm() -> void:
+	if _survival_finish_layer != null and is_instance_valid(_survival_finish_layer):
+		_survival_finish_layer.queue_free()
+	_survival_finish_layer = null
+
+func _confirm_survival_finish() -> void:
+	AudioManager.play_sfx("click")
+	_close_survival_finish_confirm()
+	var battle_node := get_parent()
+	get_tree().paused = false
+	queue_free()
+	if battle_node != null and battle_node.has_method("survival_finish_now"):
+		battle_node.call_deferred("survival_finish_now")
+

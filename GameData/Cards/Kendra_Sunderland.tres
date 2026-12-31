@@ -15,8 +15,8 @@ Weight:
 birthday = "1995"
 flag = "us"
 traits_offset_y = 121.0
-attack = 16
-def_front = 53
+attack = 15
+def_front = 57
 def_top = 53
 cost = 1
 price = 5

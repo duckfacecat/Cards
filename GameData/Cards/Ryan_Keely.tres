@@ -15,8 +15,8 @@ Weight:
 birthday = "1984"
 flag = "us"
 attack = 13
-def_front = 59
-def_top = 59
+def_front = 53
+def_top = 64
 cost = 1
 price = 5
 color = Color(0.5, 0.5, 0.6, 1)

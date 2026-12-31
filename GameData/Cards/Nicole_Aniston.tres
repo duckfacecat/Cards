@@ -14,9 +14,9 @@ Weight:
 59 kg (130 lbs)"
 birthday = "1987"
 flag = "us"
-attack = 16
-def_front = 53
-def_top = 53
+attack = 15
+def_front = 59
+def_top = 51
 cost = 1
 price = 5
 color = Color(0.5, 0.5, 0.6, 1)

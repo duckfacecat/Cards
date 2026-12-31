@@ -14,9 +14,9 @@ Weight:
 52 kg (115 lbs)"
 birthday = "1996"
 flag = "us"
-attack = 13
-def_front = 59
-def_top = 59
+attack = 15
+def_front = 53
+def_top = 57
 cost = 1
 price = 5
 image_path = "res://assets/Pics/Cards/lily rader 1.png"

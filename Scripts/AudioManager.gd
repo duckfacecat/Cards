@@ -1,3 +1,4 @@
+# v180: ПРОИЗВОДИТЕЛЬНОСТЬ: КЭШ ЗВУКОВ ПО ПУТИ (_load_sound_stream) — каждый play_sfx заново делал ResourceLoader.exists + load (≈0,25 мс) или читал .ogg с диска (файлы без импорта). Файл с диска, заменённый снаружи, подхватывается по mtime (кэш 3 с).
 # v93: ЗВУКИ БЕЗ ИМПОРТА — файлы, положенные в res://assets/Sounds/sfx/<ключ>/
 # при открытом редакторе/запущенной игре, читаются прямо с диска (ogg/mp3/wav):
 # раньше они не проходили проверку ResourceLoader и «ничего не менялось».
@@ -373,7 +374,25 @@ func play_sfx_path(path: String, volume_db: float = 0.0) -> void:
 
 # v93: загрузка звука по ЛЮБОМУ пути: встроенный ресурс (импорт Godot)
 # ИЛИ файл прямо с диска (положили .ogg/.mp3/.wav в папку без импорта).
+var _sound_stream_cache: Dictionary = {}
+
 func _load_sound_stream(path: String) -> AudioStream:
+	# v180: кэш по пути. Встроенный ресурс (res://) — по пути (ResourceLoader и так
+	# держит его в памяти, но exists + load стоили ≈0,25 мс на каждый звук); файл
+	# без импорта — путь + mtime (CardDatabase.cached_cover_mtime, кэш 3 с), поэтому
+	# заменённый снаружи звук подхватывается. Отсутствующий файл тоже кэшируется
+	# (на 3 с) — поиск не повторяется на каждом ударе.
+	var cache_key := str(path)
+	if not ResourceLoader.exists(cache_key):
+		var disk_mtime_path := cache_key if FileAccess.file_exists(cache_key) else ProjectSettings.globalize_path(cache_key)
+		cache_key = cache_key + "|" + str(CardDatabase.cached_cover_mtime(disk_mtime_path))
+	if _sound_stream_cache.has(cache_key):
+		return _sound_stream_cache[cache_key] as AudioStream
+	var loaded_stream := _load_sound_stream_uncached(path)
+	_sound_stream_cache[cache_key] = loaded_stream
+	return loaded_stream
+
+func _load_sound_stream_uncached(path: String) -> AudioStream:
 	var stream: AudioStream = null
 	if ResourceLoader.exists(path):
 		stream = load(path) as AudioStream
