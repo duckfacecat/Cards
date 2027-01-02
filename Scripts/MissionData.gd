@@ -17,6 +17,10 @@ extends RefCounted
 ## относительные (относительно res://) — загрузка через load_texture().
 
 const MISSIONS_FILE := "missions.json"
+# v187: ВСТРОЕННАЯ КАМПАНИЯ ОБУЧЕНИЯ «Испытание сестринства» (Scripts/TutorialMissions.gd):
+# попадает в missions.json один раз за профиль — см. load_all и флаг-файл ниже.
+const TUTORIAL_SCRIPT := preload("res://Scripts/TutorialMissions.gd")
+const BUILTINS_FLAG_FILE := "missions_builtins_v187.flag"
 
 var id: String = ""
 var title: String = ""
@@ -321,6 +325,39 @@ static func _missions_file_path() -> String:
 				return Global.get_game_data_path(MISSIONS_FILE)
 
 static func load_all() -> Array[MissionData]:
+				var missions: Array[MissionData] = _load_from_file()
+				# v187: ВСТРОЕННАЯ КАМПАНИЯ ОБУЧЕНИЯ «Испытание сестринства» (Scripts/
+				# TutorialMissions.gd). Встроенные миссии добавляются к missions.json ОДИН раз
+				# за профиль (флаг-файл в GameData), после чего файл остаётся единственным
+				# источником: их можно править, переставлять и удалять в редакторе миссий,
+				# как любые другие. Если файл недоступен для записи — миссии добавляются в
+				# память, а запись и флаг повторятся при следующем запуске.
+				var flag_path := Global.get_game_data_path(BUILTINS_FLAG_FILE)
+				if FileAccess.file_exists(flag_path):
+					return missions
+				var existing_ids: Dictionary = {}
+				for mission in missions:
+					if mission != null:
+						existing_ids[mission.id] = true
+				var appended := false
+				for definition_variant in TUTORIAL_SCRIPT.definitions():
+					var definition: Dictionary = definition_variant
+					var definition_id := str(definition.get("id", "")).strip_edges()
+					if definition_id.is_empty() or existing_ids.has(definition_id):
+						continue
+					var built_in := MissionData.from_dict(definition)
+					if built_in != null:
+						missions.append(built_in)
+						existing_ids[definition_id] = true
+						appended = true
+				if appended and save_all(missions) == OK:
+					var flag := FileAccess.open(flag_path, FileAccess.WRITE)
+					if flag != null:
+						flag.store_string("v187: built-in tutorial campaign added to missions.json")
+						flag.close()
+				return missions
+
+static func _load_from_file() -> Array[MissionData]:
 				var missions: Array[MissionData] = []
 				var path := _missions_file_path()
 				if not FileAccess.file_exists(path):

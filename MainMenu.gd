@@ -76,6 +76,8 @@ const MENU_ITEMS := [
 ]
 
 func _ready() -> void:
+	# v189: вход в главное меню — отложенные сохранения пишутся сразу.
+	Global.flush_pending_saves()
 	# v61: МУЗЫКА МЕНЮ запускается ПОСЛЕ решения об интро (см. _maybe_play_intro):
 	# при запуске игры интро-видео идёт БЕЗ музыки, музыка включается только
 	# когда игрок попадает в меню (после интро или сразу, если интро уже шло).
@@ -234,7 +236,15 @@ func _refresh_menu_locks() -> void:
 # v74: какие кнопки меню заперты миссиями. Миссия БЕЗ врагов (обучение
 # репликами) считается выполненной, когда все её реплики для экранов
 # показаны (этапы в campaign_done.json); миссия с боем — после победы.
+# v188: кэш замков на КАДР — _locked_menu_actions перебирает все миссии; в пределах кадра
+# результат неизменен. Логика «миссия без врагов + все реплики показаны = замок снят» та же.
+var _locked_menu_actions_cache: Dictionary = {}
+var _locked_menu_actions_frame: int = -1
+
 func _locked_menu_actions() -> Dictionary:
+	var current_frame := Engine.get_process_frames()
+	if _locked_menu_actions_frame == current_frame:
+		return _locked_menu_actions_cache
 	var locked := {}
 	for mission in MissionScript.load_all():
 		if mission == null or mission.locks_menu_actions.is_empty():
@@ -253,6 +263,8 @@ func _locked_menu_actions() -> Dictionary:
 			var safe_action := str(lock_action).strip_edges()
 			if not safe_action.is_empty():
 				locked[safe_action] = true
+	_locked_menu_actions_cache = locked
+	_locked_menu_actions_frame = current_frame
 	return locked
 
 func _handle_menu_action(action_name: String) -> void:
@@ -303,6 +315,8 @@ func _handle_menu_action(action_name: String) -> void:
 		"settings":
 			_open_sub_menu("res://Scripts/SettingsMenu.gd", true)
 		"exit":
+			# v189: выход из игры — отложенные сохранения пишутся до quit().
+			Global.flush_pending_saves()
 			get_tree().quit()
 
 func _change_scene(scene_path: String) -> void:
@@ -488,11 +502,26 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				_skip_intro()
 				return
+	# v187: САМОПРОВЕРКА — F8 в главном меню (не во время интро и без открытого подэкрана):
+	# тесты чистых формул боя (Scripts/SelfTest.gd). Отчёт GameData/selftest_report.txt,
+	# baseline формул GameData/formula_baseline.json (первый запуск его записывает).
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F8 and not _intro_active and current_sub_menu == null:
+		var menu_viewport := get_viewport()
+		if menu_viewport != null:
+			menu_viewport.set_input_as_handled()
+		var selftest_script: GDScript = load("res://Scripts/SelfTest.gd") as GDScript
+		if selftest_script != null:
+			var counts: Variant = selftest_script.call("run_formula_tests")
+			if counts is Dictionary:
+				_show_toast(str((counts as Dictionary).get("summary", "")))
+		return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE and current_sub_menu == null:
 		# Вьюпорт сохраняем ДО quit(): узел может покинуть дерево.
 		var viewport := get_viewport()
 		if viewport != null:
 			viewport.set_input_as_handled()
+		# v189: выход из игры по ESC — отложенные сохранения пишутся до quit().
+		Global.flush_pending_saves()
 		get_tree().quit()
 # --- v52: ИНТРО-ВИДЕО (assets/Intro, по алфавиту); v80: видео И КАРТИНКИ ------
 
@@ -593,6 +622,23 @@ func _warm_player_room_script() -> void:
 	if not is_inside_tree():
 		return
 	if load("res://Scripts/PlayerRoom.gd") == null:
+		return
+	# v188: дальше — по одному тяжёлому скрипту за кадр (Casino.gd, Campaign.gd, CardLibrary.gd):
+	# раньше каждый из них компилировался в кадре ПЕРВОГО открытия своего экрана.
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	if load("res://Scripts/Casino.gd") == null:
+		return
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	if load("res://Scripts/Campaign.gd") == null:
+		return
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	if load("res://CardLibrary.gd") == null:
 		return
 
 func _scan_intro_files() -> Array[Dictionary]:

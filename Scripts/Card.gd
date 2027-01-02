@@ -489,17 +489,17 @@ class KillMarkIcon extends Control:
 			return
 		draw_glyph(self, effect, color, side, get_size() * 0.5)
 
-	static func draw_glyph(canvas: CanvasItem, effect: String, color: Color, side: float, center: Vector2) -> void:
+	static func draw_glyph(canvas: CanvasItem, effect_key: String, glyph_color: Color, side: float, center: Vector2) -> void:
 		var h := side * 0.5
 		var dark := Color(0.05, 0.06, 0.08, 0.95)
-		match effect:
+		match effect_key:
 			"heal_killer":
 				var cross_half := h * 0.3
 				var cross_len := h * 0.92
-				canvas.draw_colored_polygon(PackedVector2Array([center + Vector2(-cross_half, -cross_len), center + Vector2(cross_half, -cross_len), center + Vector2(cross_half, -cross_half), center + Vector2(cross_len, -cross_half), center + Vector2(cross_len, cross_half), center + Vector2(cross_half, cross_half), center + Vector2(cross_half, cross_len), center + Vector2(-cross_half, cross_len), center + Vector2(-cross_half, cross_half), center + Vector2(-cross_len, cross_half), center + Vector2(-cross_len, -cross_half), center + Vector2(-cross_half, -cross_len)]), color)
+				canvas.draw_colored_polygon(PackedVector2Array([center + Vector2(-cross_half, -cross_len), center + Vector2(cross_half, -cross_len), center + Vector2(cross_half, -cross_half), center + Vector2(cross_len, -cross_half), center + Vector2(cross_len, cross_half), center + Vector2(cross_half, cross_half), center + Vector2(cross_half, cross_len), center + Vector2(-cross_half, cross_len), center + Vector2(-cross_half, cross_half), center + Vector2(-cross_len, cross_half), center + Vector2(-cross_len, -cross_half), center + Vector2(-cross_half, -cross_len)]), glyph_color)
 			"attack_up":
 				var shaft_half := h * 0.26
-				canvas.draw_colored_polygon(PackedVector2Array([center + Vector2(-shaft_half, h * 0.95), center + Vector2(shaft_half, h * 0.95), center + Vector2(shaft_half, -h * 0.05), center + Vector2(h * 0.8, -h * 0.05), center + Vector2(0.0, -h * 0.95), center + Vector2(-h * 0.8, -h * 0.05), center + Vector2(-shaft_half, -h * 0.05)]), color)
+				canvas.draw_colored_polygon(PackedVector2Array([center + Vector2(-shaft_half, h * 0.95), center + Vector2(shaft_half, h * 0.95), center + Vector2(shaft_half, -h * 0.05), center + Vector2(h * 0.8, -h * 0.05), center + Vector2(0.0, -h * 0.95), center + Vector2(-h * 0.8, -h * 0.05), center + Vector2(-shaft_half, -h * 0.05)]), glyph_color)
 			"heal_all":
 				var heart_points := PackedVector2Array()
 				for i in range(28):
@@ -507,17 +507,17 @@ class KillMarkIcon extends Control:
 					var heart_x := 16.0 * pow(sin(heart_angle), 3.0)
 					var heart_y := -(13.0 * cos(heart_angle) - 5.0 * cos(2.0 * heart_angle) - 2.0 * cos(3.0 * heart_angle) - cos(4.0 * heart_angle))
 					heart_points.append(center + Vector2(heart_x, heart_y) * (h / 17.0))
-				canvas.draw_colored_polygon(heart_points, color)
+				canvas.draw_colored_polygon(heart_points, glyph_color)
 			"stun_enemies":
 				var spiral_points := PackedVector2Array()
 				for i in range(30):
 					var spiral_t := float(i) / 29.0
 					var spiral_angle := spiral_t * 2.4 * PI
 					spiral_points.append(center + Vector2(cos(spiral_angle), sin(spiral_angle)) * (h * (0.12 + 0.82 * spiral_t)))
-				canvas.draw_polyline(spiral_points, color, h * 0.26)
+				canvas.draw_polyline(spiral_points, glyph_color, h * 0.26)
 			"kill_random_enemy":
-				canvas.draw_circle(center + Vector2(0.0, -h * 0.18), h * 0.72, color)
-				canvas.draw_rect(Rect2(center + Vector2(-h * 0.44, h * 0.34), Vector2(h * 0.88, h * 0.5)), color)
+				canvas.draw_circle(center + Vector2(0.0, -h * 0.18), h * 0.72, glyph_color)
+				canvas.draw_rect(Rect2(center + Vector2(-h * 0.44, h * 0.34), Vector2(h * 0.88, h * 0.5)), glyph_color)
 				canvas.draw_circle(center + Vector2(-h * 0.3, -h * 0.24), h * 0.17, dark)
 				canvas.draw_circle(center + Vector2(h * 0.3, -h * 0.24), h * 0.17, dark)
 			"damage_all_enemies":
@@ -526,21 +526,21 @@ class KillMarkIcon extends Control:
 					var burst_angle := TAU * float(i) / 16.0 - PI * 0.5
 					var burst_radius := h * (0.95 if i % 2 == 0 else 0.42)
 					burst_points.append(center + Vector2(cos(burst_angle), sin(burst_angle)) * burst_radius)
-				canvas.draw_colored_polygon(burst_points, color)
+				canvas.draw_colored_polygon(burst_points, glyph_color)
 			"dirty_killer":
 				var drop_points := PackedVector2Array([center + Vector2(0.0, -h * 0.98)])
 				for i in range(11):
 					var drop_angle := deg_to_rad(209.0 + 12.2 * float(i))
 					drop_points.append(center + Vector2(cos(drop_angle), sin(drop_angle)) * (h * 0.62) + Vector2(0.0, h * 0.3))
-				canvas.draw_colored_polygon(drop_points, color)
+				canvas.draw_colored_polygon(drop_points, glyph_color)
 			"stun_killer":
-				canvas.draw_polyline(PackedVector2Array([center + Vector2(-h * 0.92, -h * 0.9), center + Vector2(0.0, -h * 0.9), center + Vector2(-h * 0.92, 0.0), center + Vector2(0.0, 0.0)]), color, h * 0.24)
-				canvas.draw_polyline(PackedVector2Array([center + Vector2(h * 0.1, h * 0.35), center + Vector2(h * 0.92, h * 0.35), center + Vector2(h * 0.1, h * 0.95), center + Vector2(h * 0.92, h * 0.95)]), color, h * 0.24)
+				canvas.draw_polyline(PackedVector2Array([center + Vector2(-h * 0.92, -h * 0.9), center + Vector2(0.0, -h * 0.9), center + Vector2(-h * 0.92, 0.0), center + Vector2(0.0, 0.0)]), glyph_color, h * 0.24)
+				canvas.draw_polyline(PackedVector2Array([center + Vector2(h * 0.1, h * 0.35), center + Vector2(h * 0.92, h * 0.35), center + Vector2(h * 0.1, h * 0.95), center + Vector2(h * 0.92, h * 0.95)]), glyph_color, h * 0.24)
 			"damage_all_players":
-				canvas.draw_colored_polygon(PackedVector2Array([center + Vector2(0.0, -h * 0.98), center + Vector2(h * 0.82, -h * 0.62), center + Vector2(h * 0.82, h * 0.1), center + Vector2(0.0, h * 0.98), center + Vector2(-h * 0.82, h * 0.1), center + Vector2(-h * 0.82, -h * 0.62)]), color)
+				canvas.draw_colored_polygon(PackedVector2Array([center + Vector2(0.0, -h * 0.98), center + Vector2(h * 0.82, -h * 0.62), center + Vector2(h * 0.82, h * 0.1), center + Vector2(0.0, h * 0.98), center + Vector2(-h * 0.82, h * 0.1), center + Vector2(-h * 0.82, -h * 0.62)]), glyph_color)
 				canvas.draw_polyline(PackedVector2Array([center + Vector2(0.0, -h * 0.98), center + Vector2(-h * 0.16, -h * 0.25), center + Vector2(h * 0.16, h * 0.12), center + Vector2(-h * 0.1, h * 0.5), center + Vector2(0.0, h * 0.98)]), dark, h * 0.16)
 			_:
-				canvas.draw_circle(center, h * 0.8, color)
+				canvas.draw_circle(center, h * 0.8, glyph_color)
 
 class KillMarkOverlay extends Control:
 	var mark_color := Color(0.36, 0.92, 0.45)
@@ -594,7 +594,7 @@ class KillMarkOverlay extends Control:
 		var text_room := name_width
 		if pill_width > area.x - 6.0:
 			pill_width = area.x - 6.0
-			text_room = maxi(20.0, pill_width - 27.0 - turns_width - 8.0)
+			text_room = maxf(20.0, pill_width - 27.0 - turns_width - 8.0)
 		var pill_rect := Rect2(roundf((area.x - pill_width) * 0.5), 26.0, pill_width, 19.0)
 		var pill_style := StyleBoxFlat.new()
 		pill_style.bg_color = Color(0.04, 0.05, 0.07, 0.86)
@@ -3512,6 +3512,31 @@ func set_casino_run_flat_mods(mods: Dictionary) -> void:
 			current_back = maxi(0, current_back + flat_value)
 	update_stats()
 
+# v187: ШЛЕПОК (Battle._apply_player_slap) — прибавка к МАКСИМУМУ и к текущему
+# значению каждой защиты карты, до конца боя. Хранится плоским модификатором
+# casino_run_flat_mods: _apply_level_data применяет плоские прибавки ПОСЛЕ
+# балансировки, поэтому прибавка переживает пересчёт уровня карты; ограничение
+# «перегрева» в начале хода считает от нового максимума (data.def_*).
+# Возвращает число зон, получивших прибавку.
+func add_battle_defense_bonus(amount: int) -> int:
+	if data == null or amount == 0:
+		return 0
+	var buffed := 0
+	var mods := casino_run_flat_mods.duplicate(true)
+	for zone_pair in [["front", "def_front"], ["top", "def_top"], ["back", "def_back"]]:
+		var stat_key := str(zone_pair[1])
+		var max_value := int(data.get(stat_key))
+		if max_value <= 0:
+			continue
+		mods[stat_key] = int(mods.get(stat_key, 0)) + amount
+		data.set(stat_key, max_value + amount)
+		var zone := str(zone_pair[0])
+		set("current_" + zone, maxi(0, int(get("current_" + zone)) + amount))
+		buffed += 1
+	casino_run_flat_mods = mods
+	update_stats()
+	return buffed
+
 func update_stats() -> void:
 	if is_instance_valid(def_front_lbl):
 		_update_defense_stat_label(def_front_lbl, current_front, "front", is_dirty_front)
@@ -3880,6 +3905,32 @@ func _can_drop_data(_at_position: Vector2, drop_data: Variant) -> bool:
 			else:
 				_clear_drag_highlights()
 			return can_apply_water
+		# v187: СПОСОБНОСТИ ПЕРЕНОСОМ (как щит): «stun» — на несвязанного врага,
+		# «cleanse» — на загрязнённую зону защиты, «slap» (ШЛЕПОК) — на свою карту.
+		# Годность цели решает бой (_can_apply_drag_ability); у очистки и шлепка
+		# зоны-цели подсвечиваются зелёным, как у щита.
+		if str(drop_data.get("type", "")) in ["stun", "cleanse", "slap"]:
+			if not is_on_board or not is_instance_valid(battle) or not battle.has_method("_can_apply_drag_ability"):
+				_clear_drag_highlights()
+				return false
+			var ability_type := str(drop_data.get("type", ""))
+			var ability_zone := _get_def_zone_at(_at_position, false) if ability_type == "cleanse" else ""
+			var can_apply_ability := bool(battle.call("_can_apply_drag_ability", ability_type, self, ability_zone))
+			if can_apply_ability:
+				if ability_type == "cleanse":
+					if not _drag_highlight_zones.has(ability_zone):
+						_clear_drag_highlights()
+						_drag_highlight_zones.append(ability_zone)
+					set_def_highlight(ability_zone, true)
+				elif ability_type == "slap":
+					# Шлепок действует на карту целиком — подсвечиваются все её зоны.
+					if _drag_highlight_zones.is_empty():
+						for highlight_zone in ["top", "front", "back"]:
+							_drag_highlight_zones.append(highlight_zone)
+							set_def_highlight(highlight_zone, true)
+			else:
+				_clear_drag_highlights()
+			return can_apply_ability
 		if drop_data.has("card"):
 			var card = drop_data["card"]
 			if card == self:
@@ -4024,6 +4075,13 @@ func _drop_data(_at_position: Vector2, drop_data: Variant) -> void:
 			var water_zone := _get_def_zone_at(_at_position, false)
 			if is_instance_valid(water_battle) and water_battle.has_method("_apply_water_shield"):
 				water_battle.call("_apply_water_shield", self, water_zone)
+			return
+		if str(drop_data.get("type", "")) in ["stun", "cleanse", "slap"]:
+			# v187: применение способности, принесённой переносом (бой проверяет цель ещё раз).
+			var ability_battle := get_tree().current_scene
+			if is_instance_valid(ability_battle) and ability_battle.has_method("_apply_drag_ability"):
+				var ability_zone := _get_def_zone_at(_at_position, false) if str(drop_data.get("type", "")) == "cleanse" else ""
+				ability_battle.call("_apply_drag_ability", str(drop_data.get("type", "")), self, ability_zone)
 			return
 		if drop_data.has("card"):
 			var card = drop_data["card"]

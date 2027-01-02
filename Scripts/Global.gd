@@ -232,7 +232,10 @@ var game_balance: Dictionary = {
 								"water_shield_damage_multiplier": 1.0, "water_shield_energy_cost": 2,
 								"flank_attack_multiplier": 0.5, "enraged_damage_multiplier": 2.0,
 								"enraged_counter_attack_multiplier": 0.5, "ramping_damage_per_turn": 2.0,
-								"booby_traps_avoid_chance": 100.0, "booby_traps_counter_chance": 100.0
+								"booby_traps_avoid_chance": 100.0, "booby_traps_counter_chance": 100.0,
+								# v187: СПОСОБНОСТИ — цена энергии стана/очистки (были только в коде) и
+								# шлепка (новый): цена и прибавка к защитам. Настраиваются в «Параметрах игры».
+								"stun_energy_cost": 2, "cleanse_energy_cost": 2, "slap_energy_cost": 4, "slap_defense_amount": 6
 				}
 }
 var card_progress: Dictionary = {}
@@ -2790,6 +2793,37 @@ func save_player_profile() -> Error:
 				config.set_value("profile", "survival_save", survival_save)
 				return config.save(_game_data_file("player_profile.cfg"))
 
+# v189: МОДУЛЬ ОТЛОЖЕННОГО СОХРАНЕНИЯ (Scripts/SaveService.gd): узел создаётся ЛЕНИВО при
+# первом запросе и живёт под автозагрузчиком (наследует PROCESS_MODE_ALWAYS — таймер
+# идёт и на паузе). Горячий путь (опыт копий) зовёт request_*, редкие операции —
+# по-прежнему save_player_profile / save_card_progress сразу.
+const SaveServiceScript := preload("res://Scripts/SaveService.gd")
+var _save_service_node: Node = null
+
+
+func _save_service() -> Node:
+				if _save_service_node == null or not is_instance_valid(_save_service_node):
+					_save_service_node = SaveServiceScript.new()
+					add_child(_save_service_node)
+				return _save_service_node
+
+
+# v189: ПРОКСИ к SaveService — сам фасад сохранений (save_player_profile / save_card_progress) не изменился.
+func request_save_profile() -> void:
+				_save_service().call("request_save_profile")
+
+
+func request_save_progress() -> void:
+				_save_service().call("request_save_progress")
+
+
+func flush_pending_saves() -> void:
+				# v189: принудительный сброс отложенных сохранений (итог боя, результат казино,
+				# главное меню, выход из игры). Сервиса ещё нет — ни одного отложенного запроса не было.
+				if _save_service_node == null or not is_instance_valid(_save_service_node):
+					return
+				_save_service_node.call("flush_pending_saves")
+
 func get_owned_card_count(card: CardData) -> int:
 				# v37: ОБЩЕЕ количество копий карты по всем уровням.
 				if card == null:
@@ -3011,8 +3045,9 @@ func add_copy_xp(card: CardData, copy_uid: int, amount: int = 100) -> Dictionary
 					result["gained"] = amount
 					result["level"] = clampi(int((rec as Dictionary).get("level", 1)), 1, 3)
 					_sync_copies_mirror(card)
-					save_player_profile()
-					save_card_progress()
+					# v189: горячий путь — опыт копии копится в SaveService и пишется позже (1.5 с / flush).
+					request_save_profile()
+					request_save_progress()
 					card_progress_changed.emit(key, int(result["level"]))
 					return result
 		return result
@@ -4481,8 +4516,9 @@ func _distribute_card_xp_evenly(card: CardData, amount: int) -> Dictionary:
 		rec["xp"] = maxi(0, int(rec.get("xp", 0))) + share
 		result["gained"] = int(result["gained"]) + share
 	_sync_copies_mirror(card)
-	save_player_profile()
-	save_card_progress()
+	# v189: горячий путь — один отложенный запрос вместо двух записей на диск.
+	request_save_profile()
+	request_save_progress()
 	card_progress_changed.emit(card.get_progress_key(), int(result["level"]))
 	return result
 

@@ -1,0 +1,62 @@
+MANIFEST патча v194 (v189 + v193 + v194 одним патчем). База: сборка v190.
+Формат: файл | было строк | стало строк | функции
+
+Scripts/Battle.gd | 15707 | 15709 | патч-блоками (PATCH_BLOCKS/Battle.gd.txt)
+  ИЗМЕНЕНЫ: _show_end_game_ui (130->132)
+  ДОБАВЛЕНЫ: —
+  УДАЛЕНЫ: —
+
+Scripts/Casino.gd | 10992 | 11027 | патч-блоками (PATCH_BLOCKS/Casino.gd.txt)
+  ИЗМЕНЕНЫ: _refresh_screen_theme (12->14), _populate_run_picker (36->44), _handle_casino_result (252->254), _refresh_all (11->5)
+  ДОБАВЛЕНЫ: _do_refresh_all
+  УДАЛЕНЫ: —
+
+Scripts/PlayerRoom.gd | 4587 | 4599 | патч-блоками (PATCH_BLOCKS/PlayerRoom.gd.txt)
+  ИЗМЕНЕНЫ: _finish_inventory_refresh (7->5)
+  ДОБАВЛЕНЫ: _do_finish_inventory_refresh
+  УДАЛЕНЫ: —
+
+Scripts/SaveService.gd | 0 | 85 | НОВЫЙ ФАЙЛ (целиком)
+  ИЗМЕНЕНЫ: —
+  ДОБАВЛЕНЫ: —
+  УДАЛЕНЫ: —
+
+Scripts/CardCatalogGrid.gd | 0 | 158 | НОВЫЙ ФАЙЛ (целиком)
+  ИЗМЕНЕНЫ: —
+  ДОБАВЛЕНЫ: —
+  УДАЛЕНЫ: —
+
+Scripts/Global.gd | 4728 | 4761 | целиком
+  ИЗМЕНЕНЫ: _distribute_card_xp_evenly (25->26), add_copy_xp (20->21)
+  ДОБАВЛЕНЫ: _save_service, flush_pending_saves, request_save_profile, request_save_progress
+  УДАЛЕНЫ: —
+
+Scripts/Hand.gd | 88 | 118 | целиком
+  ИЗМЕНЕНЫ: relayout (42->6)
+  ДОБАВЛЕНЫ: _do_relayout
+  УДАЛЕНЫ: —
+
+DeckBuilder.gd | 1007 | 1029 | целиком
+  ИЗМЕНЕНЫ: _populate_available_cards (59->80)
+  ДОБАВЛЕНЫ: —
+  УДАЛЕНЫ: —
+
+Shop.gd | 2052 | 2072 | целиком
+  ИЗМЕНЕНЫ: _populate (44->63)
+  ДОБАВЛЕНЫ: —
+  УДАЛЕНЫ: —
+
+Scripts/Campaign.gd | 1991 | 2004 | целиком
+  ИЗМЕНЕНЫ: _populate_card_picker (57->69)
+  ДОБАВЛЕНЫ: —
+  УДАЛЕНЫ: —
+
+CardLibrary.gd | 947 | 995 | целиком
+  ИЗМЕНЕНЫ: _refresh_grid_for_tab (67->114)
+  ДОБАВЛЕНЫ: —
+  УДАЛЕНЫ: —
+
+MainMenu.gd | 885 | 891 | целиком
+  ИЗМЕНЕНЫ: _handle_menu_action (49->51), _ready (26->28), _unhandled_input (32->34)
+  ДОБАВЛЕНЫ: —
+  УДАЛЕНЫ: —

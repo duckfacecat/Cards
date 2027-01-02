@@ -1,3 +1,7 @@
+# v187: ВЫБОР КОПИЙ ПЕРЕД БОЕМ — ВЕЕР С КНОПКОЙ, как в пикере кампании и в кабинете
+# игрока (ПКМ по карте: торцы копий за большой картой, круглая кнопка-треугольник
+# раскрывает поток копий; клик по плитке — бой пойдёт этой копией). Обычный бой
+# и выживание — один экран выбора карт (DeckBuilder.tscn), веер работает в обоих.
 # v180: ПРОИЗВОДИТЕЛЬНОСТЬ: сцена боя ГРУЗИТСЯ В ФОНЕ, пока игрок собирает колоду (_preload_battle_scene, как в главном меню и забеге): раньше кнопка «В БОЙ!» компилировала Battle.gd (14 тыс. строк) синхронно.
 # v179: КОЛОДА МЕНЬШЕ (обычный бой и выживание — 10 карт вместо 20; лимит берётся
 # из Global по режиму) + РЕЖИМ «ВЫЖИВАНИЕ»: тот же экран выбора карт, но бой
@@ -39,6 +43,21 @@ var _deck_copy_uids: Dictionary = {}
 var _deck_copy_levels: Dictionary = {}
 
 const UiStyle := preload("res://Scripts/UiStyle.gd")
+const CardCatalogGridScript := preload("res://Scripts/CardCatalogGrid.gd")   # v193: сетка карт с ленивой сборкой
+# v187: ГЕОМЕТРИЯ ВЕЕРА КОПИЙ в окне карты — та же, что в пикере кампании
+# (Campaign.gd PICKER_PREVIEW_*) и в кабинете игрока: закрытый веер — торцы
+# копий ЗА большой картой с общим правым нижним углом (лесенка 1.4° на копию);
+# круглая кнопка-треугольник под общим углом раскрывает веер — копии плитками
+# В СТОРОНУ (поток с переносом рядов, как сетка кабинета).
+const DECK_PREVIEW_FAN_WIDTH := 470.0
+const DECK_PREVIEW_FAN_HEIGHT := 516.0
+const DECK_PREVIEW_BIG_CARD_SIZE := Vector2(280, 392)
+const DECK_PREVIEW_BIG_CARD_POS := Vector2(60, 60)
+const DECK_PREVIEW_PEEK_STEP := 1.4
+const DECK_PREVIEW_PEEK_MAX := 14.0
+const DECK_PREVIEW_FLOW_WIDTH := 780.0
+const DECK_PREVIEW_FLOW_HEIGHT := 740.0
+const DECK_PREVIEW_FAN_COPY_SIZE := Vector2(242, 358)
 
 func _ready() -> void:
 	# v180: сцена боя грузится в фоне, пока игрок выбирает карты.
@@ -240,10 +259,19 @@ func _populate_available_cards() -> void:
 		if card_loading_label.get_parent() != null:
 			card_loading_label.get_parent().remove_child(card_loading_label)
 		card_loading_label.queue_free()
-	for index in range(card_data_list.size()):
-		if not is_inside_tree() or generation != _card_load_generation:
-			return
-		var data := card_data_list[index]
+	# v193: ленивая сборка (Scripts/CardCatalogGrid.gd): за один кадр — заглушки ФИНАЛЬНОГО
+	# размера (панель + имя) с тоном выбранной/невыбранной карты, настоящие Card — по бюджету
+	# кадра; тон и подсказка каждой настоящей карты задаются СРАЗУ (register_card).
+	available_cards.clear()
+	var deck_tone := func(data: CardData) -> Color:
+		# v66/v68: тон как в _update_count — карта слегка затенена, пока не выбрана.
+		var selected_count := int(selected_card_ids.get(CardDatabase.get_card_id(data), 0))
+		return Color(1.0, 1.0, 1.0) if selected_count >= 1 else Color(1.0, 1.0, 1.0, 0.72)
+	var build_stub := func(data: CardData) -> Control:
+		var stub: Control = CardCatalogGridScript.make_stub(Card.CARD_SIZE, LocX.t(data.title), 13)
+		stub.modulate = deck_tone.call(data) as Color
+		return stub
+	var build_tile := func(data: CardData) -> Control:
 		# Плитка: карта + имя под ней.
 		var tile := VBoxContainer.new()
 		tile.add_theme_constant_override("separation", 4)
@@ -271,12 +299,24 @@ func _populate_available_cards() -> void:
 		name_label.add_theme_font_size_override("font_size", 13)
 		name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tile.add_child(name_label)
-		available_cards_grid.add_child(tile)
+		return tile
+	var tile_signature := func(data: CardData) -> String:
+		return "%s|%d|%d" % [data.get_progress_key(), Global.get_card_display_level(data), Global.get_owned_card_count(data)]
+	var register_card := func(data: CardData, tile: Control) -> void:
+		# v193: настоящая карта встала на место (сразу или в одном из следующих кадров) —
+		# регистрируем её и задаём подсказку и тон, как _update_count.
+		var card: Card = tile.get_child(0) as Card
+		if card == null:
+			return
 		available_cards.append(card)
-		# v68: сборка ОДНИМ КАДРОМ — как в пикере миссии, который грузится мгновенно.
-		# Порции «по 3 карты» растягивали загрузку на десятки кадров: плитки стояли
-		# ЯРКИМИ всю загрузку и тускнели только в самом конце (_update_count после
-		# последней порции).
+		var card_id := CardDatabase.get_card_id(card.data)
+		card.tooltip_text = LocX.t("В бой можно взять только одну копию карты.\nКопий в коллекции: %d\nВыбрано: %d / 1") % [Global.get_owned_card_count(card.data), int(selected_card_ids.get(card_id, 0))]
+		card.modulate = deck_tone.call(data) as Color
+	CardCatalogGridScript.populate(available_cards_grid, card_data_list, build_stub, build_tile, tile_signature, register_card)
+	# v68: сборка ОДНИМ КАДРОМ — как в пикере миссии, который грузится мгновенно.
+	# Порции «по 3 карты» растягивали загрузку на десятки кадров: плитки стояли
+	# ЯРКИМИ всю загрузку и тускнели только в самом конце (_update_count после
+	# последней порции).
 	_cards_loaded = true
 	if is_instance_valid(start_button):
 		start_button.disabled = false
@@ -447,7 +487,8 @@ func _show_deck_card_info(_preview_card: Card, card_data: CardData) -> void:
 	dimmer.gui_input.connect(_on_deck_info_input)
 	layer.add_child(dimmer)
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(860, 0)
+	# v187: окно ШИРЕ — слева карта с веером копий, справа информация (как в пикере кампании).
+	panel.custom_minimum_size = Vector2(1070, 0)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -460,10 +501,22 @@ func _show_deck_card_info(_preview_card: Card, card_data: CardData) -> void:
 	var body := HBoxContainer.new()
 	body.add_theme_constant_override("separation", 20)
 	margin.add_child(body)
-	# КРУПНАЯ КАРТА СЛЕВА — того же уровня, что плитка в списке.
-	var card_side := VBoxContainer.new()
-	card_side.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	body.add_child(card_side)
+	# v187: КАРТА С ВЕЕРОМ КОПИЙ — один в один с пикером кампании и кабинетом
+	# игрока (отзыв: «выбор копий — точно такой же, с веером и кнопкой»). Закрытый
+	# веер — торцы копий ЗА большой картой с общим правым нижним углом (лесенка
+	# 1.4° на копию); круглая кнопка-треугольник под общим углом раскрывает веер —
+	# копии плитками В СТОРОНУ (поток справа от карты). Без копий нет ни веера,
+	# ни кнопки. Клик по плитке — бой пойдёт ЭТОЙ копией (по UID).
+	var fan_side := VBoxContainer.new()
+	fan_side.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fan_side.add_theme_constant_override("separation", 10)
+	body.add_child(fan_side)
+	var fan_zone := Control.new()
+	fan_zone.name = "DeckFanZone"
+	fan_zone.custom_minimum_size = Vector2(DECK_PREVIEW_FAN_WIDTH, DECK_PREVIEW_FAN_HEIGHT)
+	fan_zone.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	fan_zone.clip_contents = false
+	fan_side.add_child(fan_zone)
 	var big_card := Card.new()
 	big_card.hide_price_and_energy = true
 	# v59: крупная карта показывает ВЫБРАННУЮ копию (meta copy_uid ДО setup).
@@ -472,13 +525,57 @@ func _show_deck_card_info(_preview_card: Card, card_data: CardData) -> void:
 	if big_uid > 0 and big_uid != big_main_uid:
 		big_card.set_meta("copy_uid", big_uid)
 	big_card.setup(card_data, false, false, false, _deck_level_for(card_data))
-	big_card.set_display_size(Vector2(280, 392))
+	big_card.set_display_size(DECK_PREVIEW_BIG_CARD_SIZE)
+	big_card.price_panel_background_enabled = false
 	# v58: setup() возвращает карте STOP — карта не должна съедать клик по
 	# затемнению (закрытие окна).
 	big_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card_side.add_child(big_card)
+	_deck_force_mouse_ignore_tree(big_card)
+	big_card.position = DECK_PREVIEW_BIG_CARD_POS
+	fan_zone.add_child(big_card)
+	layer.set_meta("preview_fan_zone", fan_zone)
+	layer.set_meta("preview_fan_expanded", false)
 	layer.set_meta("preview_card", big_card)
+	# v187: КРУГЛАЯ КНОПКА-ТРЕУГОЛЬНИК веера — под ОБЩИМ правым нижним углом
+	# карты и торцов; вершина ВПРАВО — раскрыть, ВЛЕВО — свернуть. Видна только
+	# при наличии копий.
+	var fan_toggle := Control.new()
+	fan_toggle.name = "DeckFanToggle"
+	fan_toggle.size = Vector2(44, 44)
+	fan_toggle.position = DECK_PREVIEW_BIG_CARD_POS + DECK_PREVIEW_BIG_CARD_SIZE + Vector2(-30.0, 14.0)
+	fan_toggle.mouse_filter = Control.MOUSE_FILTER_STOP
+	fan_toggle.visible = false
+	fan_toggle.set_meta("fan_toggle", true)
+	fan_toggle.mouse_entered.connect(_on_deck_fan_toggle_hover.bind(fan_toggle, true))
+	fan_toggle.mouse_exited.connect(_on_deck_fan_toggle_hover.bind(fan_toggle, false))
+	fan_toggle.draw.connect(_draw_deck_fan_toggle.bind(fan_toggle, layer))
+	fan_toggle.gui_input.connect(_on_deck_fan_toggle_input.bind(layer))
+	fan_zone.add_child(fan_toggle)
+	layer.set_meta("preview_fan_toggle", fan_toggle)
+	# ПОТОК КОПИЙ В СТОРОНУ (раскрытый веер): копии плитками СПРАВА от большой
+	# карты, рядами с переносом; ширина ограничена экраном, при множестве копий —
+	# вертикальный скролл.
+	var flow_width := clampf(get_viewport_rect().size.x - 1016.0, 256.0, DECK_PREVIEW_FLOW_WIDTH)
+	var copies_scroll := ScrollContainer.new()
+	copies_scroll.name = "DeckCopiesScroll"
+	copies_scroll.custom_minimum_size = Vector2(0.0, _deck_flow_height())
+	copies_scroll.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	copies_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	copies_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	copies_scroll.visible = false
+	copies_scroll.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	body.add_child(copies_scroll)
+	var copies_flow := HFlowContainer.new()
+	copies_flow.name = "DeckCopiesFlow"
+	copies_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	copies_flow.add_theme_constant_override("h_separation", 14)
+	copies_flow.add_theme_constant_override("v_separation", 12)
+	copies_scroll.add_child(copies_flow)
+	layer.set_meta("preview_copies_scroll", copies_scroll)
+	layer.set_meta("preview_copies_flow", copies_flow)
+	layer.set_meta("preview_flow_width", flow_width)
 	layer.set_meta("preview_card_data", card_data)
+	# СПРАВА: название, уровень копии, информация, кнопки.
 	var info_side := VBoxContainer.new()
 	info_side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_side.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -489,28 +586,11 @@ func _show_deck_card_info(_preview_card: Card, card_data: CardData) -> void:
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	UiStyle.style_heading(title, 22)
 	info_side.add_child(title)
-	# v59: подпись уровня выбранной копии + ВИЗУАЛЬНЫЙ СПИСОК КОПИЙ.
+	# v59: подпись уровня выбранной копии; сам выбор копий — в веере слева.
 	var copy_label := Label.new()
 	copy_label.name = "DeckCopyLabel"
 	UiStyle.style_muted(copy_label, 13)
 	info_side.add_child(copy_label)
-	var copies_heading := Label.new()
-	copies_heading.text = LocX.t("copy_for_battle")
-	UiStyle.style_muted(copies_heading, 13)
-	info_side.add_child(copies_heading)
-	var copies_flow := HFlowContainer.new()
-	copies_flow.name = "DeckCopiesFlow"
-	copies_flow.add_theme_constant_override("h_separation", 10)
-	copies_flow.add_theme_constant_override("v_separation", 8)
-	# v59: список копий прокручивается — окно не «уезжает» за экран,
-	# даже если у карты много копий.
-	var copies_scroll := ScrollContainer.new()
-	copies_scroll.custom_minimum_size = Vector2(430, 226)
-	copies_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	copies_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	copies_scroll.add_child(copies_flow)
-	copies_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_side.add_child(copies_scroll)
 	var info := RichTextLabel.new()
 	info.bbcode_enabled = true
 	info.fit_content = true
@@ -572,21 +652,35 @@ func _deck_level_for(card_data: CardData) -> int:
 			return clampi(int(chosen_record.get("level", 1)), 1, 3)
 	return clampi(Global.get_card_display_level(card_data), 1, 3)
 
+# v187: ВЕЕР КОПИЙ — как в пикере кампании/кабинете игрока: закрытый — торцы
+# копий ЗА большой картой (общий правый нижний угол, лесенка 1.4°); РАСКРЫТЫЙ —
+# копии плитками В СТОРОНУ (поток справа от карты). Кнопка-треугольник видна
+# только при наличии копий. Пересобирается при смене копии, сохраняя раскрытое
+# состояние. Первая запись — всегда «ГЛАВНАЯ», выбранная — в золотой рамке.
 func _deck_refresh_copies(layer: Control) -> void:
-	# v59: пересобирает визуальный список копий; выбранная — в золотой рамке,
-	# первая запись — всегда «ГЛАВНАЯ».
 	if not is_instance_valid(layer) or not layer.has_meta("preview_card_data"):
 		return
 	var card_data: CardData = layer.get_meta("preview_card_data")
-	if card_data == null:
+	var fan_zone: Variant = layer.get_meta("preview_fan_zone", null)
+	if card_data == null or not (fan_zone is Control) or not is_instance_valid(fan_zone):
 		return
-	var flow: Variant = layer.find_child("DeckCopiesFlow", true, false)
-	if not (flow is HFlowContainer) or not is_instance_valid(flow):
-		return
-	var copies_flow := flow as HFlowContainer
-	for child in copies_flow.get_children():
-		copies_flow.remove_child(child)
+	var zone := fan_zone as Control
+	var big_card: Card = layer.get_meta("preview_card", null)
+	var expanded := bool(layer.get_meta("preview_fan_expanded", false))
+	for child in zone.get_children():
+		if child == big_card:
+			continue
+		# Круглая кнопка веера живёт в зоне ПОСТОЯННО — при пересборке торцов её удалять нельзя.
+		if child is Control and (child as Control).has_meta("fan_toggle"):
+			continue
+		zone.remove_child(child)
 		child.queue_free()
+	var flow_scroll: Variant = layer.get_meta("preview_copies_scroll", null)
+	var copies_flow: Variant = layer.get_meta("preview_copies_flow", null)
+	if copies_flow is Container and is_instance_valid(copies_flow):
+		for flow_child in (copies_flow as Container).get_children():
+			(copies_flow as Container).remove_child(flow_child)
+			flow_child.queue_free()
 	var main_uid := maxi(0, Global.get_main_copy_uid(card_data))
 	var entries: Array[Dictionary] = [{"uid": main_uid, "is_main": true}]
 	var copy_index := 0
@@ -598,11 +692,67 @@ func _deck_refresh_copies(layer: Control) -> void:
 			continue
 		copy_index += 1
 		entries.append({"uid": copy_uid, "is_main": false, "number": copy_index})
-	for entry in entries:
-		copies_flow.add_child(_deck_make_copy_button(layer, card_data, entry))
+	var has_copies := entries.size() > 1
+	var peek_index := 0
+	for entry_index in range(1, entries.size()):
+		var peek_card := _deck_make_peek_card(card_data, entries[entry_index])
+		zone.add_child(peek_card)
+		zone.move_child(peek_card, 0)  # торцы — ПОД большой картой
+		peek_index += 1
+		peek_card.rotation_degrees = _deck_peek_degrees(peek_index)
+		peek_card.visible = has_copies and not expanded
+	if copies_flow is Container and is_instance_valid(copies_flow):
+		for entry in entries:
+			(copies_flow as Container).add_child(_deck_make_fan_copy(layer, card_data, entry))
+	if flow_scroll is Control and is_instance_valid(flow_scroll):
+		var flow_width_target := float(layer.get_meta("preview_flow_width", DECK_PREVIEW_FLOW_WIDTH))
+		var flow_shown := expanded and has_copies
+		(flow_scroll as Control).visible = flow_shown
+		(flow_scroll as Control).custom_minimum_size = Vector2(flow_width_target if flow_shown else 0.0, _deck_flow_height())
+		(flow_scroll as Control).modulate = Color(1.0, 1.0, 1.0, 1.0 if flow_shown else 0.0)
+	var toggle: Variant = layer.get_meta("preview_fan_toggle", null)
+	if toggle is Control and is_instance_valid(toggle):
+		(toggle as Control).visible = has_copies
+		(toggle as Control).queue_redraw()
 
-func _deck_make_copy_button(layer: Control, card_data: CardData, entry: Dictionary) -> Button:
-	# v59: одна запись списка — кнопка с КАРТОЙ копии и подписью уровня/опыта.
+# v187: угол торца ЗАКРЫТОГО веера — 1.4° на копию (как в кабинете игрока),
+# с потолком 14°: даже большая стопка копий не выезжает за пределы окна.
+# v187: высота потока копий и зоны веера — как в пикере кампании, но не выше окна:
+# окно 1280x720 обрезало бы поток высотой 740.
+func _deck_flow_height() -> float:
+	return maxf(240.0, minf(DECK_PREVIEW_FLOW_HEIGHT, get_viewport_rect().size.y - 90.0))
+
+func _deck_peek_degrees(peek_index: int) -> float:
+	return minf(DECK_PREVIEW_PEEK_STEP * float(peek_index), DECK_PREVIEW_PEEK_MAX)
+
+# v187: торец ЗАКРЫТОГО веера — копия ТОГО ЖЕ РАЗМЕРА, что и большая карта,
+# стоит на её месте и повёрнута вокруг ОБЩЕГО правого нижнего угла; торцы не
+# перехватывают мышь — выбор только в потоке.
+func _deck_make_peek_card(card_data: CardData, entry: Dictionary) -> Card:
+	var copy_uid := int(entry.get("uid", 0))
+	var copy_level := 1
+	if bool(entry.get("is_main", false)):
+		copy_level = clampi(Global.get_card_display_level(card_data), 1, 3)
+	else:
+		var copy_record: Dictionary = Global.get_card_copy_record(card_data, copy_uid)
+		copy_level = clampi(int(copy_record.get("level", 1)), 1, 3)
+	var peek_card := Card.new()
+	peek_card.hide_price_and_energy = true
+	if copy_uid > 0:
+		peek_card.set_meta("copy_uid", copy_uid)
+	peek_card.setup(card_data, false, false, false, copy_level)
+	peek_card.set_display_size(DECK_PREVIEW_BIG_CARD_SIZE)
+	peek_card.price_panel_background_enabled = false
+	peek_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_deck_force_mouse_ignore_tree(peek_card)
+	peek_card.set_meta("peek_copy", true)
+	peek_card.position = DECK_PREVIEW_BIG_CARD_POS
+	peek_card.pivot_offset = DECK_PREVIEW_BIG_CARD_SIZE
+	return peek_card
+
+# v187: плитка копии в РАСКРЫТОМ веере (потоке) — кнопка с картой копии и
+# подписью уровня/опыта; выбранная копия — в золотой рамке.
+func _deck_make_fan_copy(layer: Control, card_data: CardData, entry: Dictionary) -> Button:
 	var copy_uid := int(entry.get("uid", 0))
 	var is_main := bool(entry.get("is_main", false))
 	var copy_level := 0
@@ -618,11 +768,11 @@ func _deck_make_copy_button(layer: Control, card_data: CardData, entry: Dictiona
 		caption_text += " · " + LocX.t("d_xp") % copy_xp
 	var selected := copy_uid == _deck_selected_uid(card_data)
 	var copy_button := Button.new()
-	copy_button.custom_minimum_size = Vector2(124, 196)
+	copy_button.custom_minimum_size = DECK_PREVIEW_FAN_COPY_SIZE
 	copy_button.focus_mode = Control.FOCUS_NONE
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(1.0, 1.0, 1.0, 0.03)
-	style.set_corner_radius_all(8)
+	style.set_corner_radius_all(10)
 	style.set_border_width_all(2 if selected else 1)
 	style.border_color = Color(0.88, 0.72, 0.38, 1.0) if selected else UiStyle.COLOR_LINE
 	style.content_margin_left = 6.0
@@ -650,9 +800,8 @@ func _deck_make_copy_button(layer: Control, card_data: CardData, entry: Dictiona
 	if not is_main:
 		copy_card.set_meta("copy_uid", copy_uid)
 	copy_card.setup(card_data, false, false, false, copy_level)
-	copy_card.set_display_size(Vector2(104, 146))
-	# v59: setup() вернул карте mouse_filter STOP — карта съедала клики, и
-	# выбор копии срабатывал только с подложки кнопки. Отпускаем мышь.
+	copy_card.set_display_size(Vector2(230, 322))
+	# v59: setup() вернул карте mouse_filter STOP — карта съедала клики. Отпускаем мышь.
 	copy_card.price_panel_background_enabled = false
 	copy_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_deck_force_mouse_ignore_tree(copy_card)
@@ -667,6 +816,96 @@ func _deck_make_copy_button(layer: Control, card_data: CardData, entry: Dictiona
 	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(caption)
 	return copy_button
+
+# v187: переключение веера: копии складываются в торцы ЗА большой картой /
+# выезжают ПЛИТКАМИ В СТОРОНУ (поток справа) — с плавной анимацией разлёта.
+func _toggle_deck_fan(layer: Control) -> void:
+	if not is_instance_valid(layer):
+		return
+	var expanded := not bool(layer.get_meta("preview_fan_expanded", false))
+	layer.set_meta("preview_fan_expanded", expanded)
+	var card_data: Variant = layer.get_meta("preview_card_data", null)
+	var has_copies := false
+	if card_data is CardData:
+		has_copies = not Global.get_card_copy_records(card_data as CardData).is_empty()
+	var fan_zone: Variant = layer.get_meta("preview_fan_zone", null)
+	var flow_scroll: Variant = layer.get_meta("preview_copies_scroll", null)
+	if layer.has_meta("preview_flow_tween"):
+		var old_tween: Variant = layer.get_meta("preview_flow_tween")
+		if old_tween is Tween and (old_tween as Tween).is_valid():
+			(old_tween as Tween).kill()
+	if expanded and has_copies:
+		if fan_zone is Control and is_instance_valid(fan_zone):
+			for zone_child in (fan_zone as Control).get_children():
+				if zone_child is Control and (zone_child as Control).has_meta("peek_copy"):
+					(zone_child as Control).visible = false
+		if flow_scroll is Control and is_instance_valid(flow_scroll):
+			var scroll := flow_scroll as Control
+			var target_width := float(layer.get_meta("preview_flow_width", DECK_PREVIEW_FLOW_WIDTH))
+			scroll.custom_minimum_size = Vector2(0.0, _deck_flow_height())
+			scroll.visible = true
+			var tween := layer.create_tween()
+			layer.set_meta("preview_flow_tween", tween)
+			tween.set_parallel(true)
+			tween.tween_property(scroll, "custom_minimum_size:x", target_width, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			tween.tween_property(scroll, "modulate:a", 1.0, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	elif not expanded:
+		if flow_scroll is Control and is_instance_valid(flow_scroll):
+			var scroll := flow_scroll as Control
+			var tween := layer.create_tween()
+			layer.set_meta("preview_flow_tween", tween)
+			tween.set_parallel(true)
+			tween.tween_property(scroll, "custom_minimum_size:x", 0.0, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			tween.tween_property(scroll, "modulate:a", 0.0, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			tween.chain().tween_callback(func() -> void:
+				if is_instance_valid(scroll):
+					scroll.visible = false
+			)
+		if fan_zone is Control and is_instance_valid(fan_zone):
+			for zone_child in (fan_zone as Control).get_children():
+				if zone_child is Control and (zone_child as Control).has_meta("peek_copy"):
+					(zone_child as Control).visible = true
+	var toggle: Variant = layer.get_meta("preview_fan_toggle", null)
+	if toggle is Control and is_instance_valid(toggle):
+		(toggle as Control).queue_redraw()
+
+func _on_deck_fan_toggle_hover(node: Control, hovered: bool) -> void:
+	if not is_instance_valid(node):
+		return
+	node.set_meta("btn_hovered", hovered)
+	node.queue_redraw()
+
+# v187: отрисовка круглой кнопки-треугольника веера — порт из кабинета игрока
+# (PlayerRoom._draw_expand_button): тёмный круг с золотым кольцом, вершина
+# ВПРАВО — раскрыть веер копий, ВЛЕВО — свернуть обратно в торцы.
+func _draw_deck_fan_toggle(node: Control, layer: Control) -> void:
+	if not is_instance_valid(node) or not is_instance_valid(layer):
+		return
+	var expanded := bool(layer.get_meta("preview_fan_expanded", false))
+	var hovered := bool(node.get_meta("btn_hovered", false))
+	var center := node.size * 0.5
+	var radius := maxf(4.0, minf(node.size.x, node.size.y) * 0.5 - 1.0)
+	var bg_color := Color(0.09, 0.09, 0.12, 0.9) if hovered else Color(0.09, 0.09, 0.12, 0.62)
+	var ring_color := Color(0.88, 0.72, 0.38, 0.98) if hovered else Color(0.88, 0.72, 0.38, 0.6)
+	node.draw_circle(center, radius, bg_color)
+	node.draw_arc(center, radius, 0.0, TAU, 40, ring_color, 1.6, true)
+	var tri_color := Color(0.96, 0.94, 0.87, 1.0) if hovered else Color(0.86, 0.84, 0.78, 0.95)
+	var tri_scale := node.size.x / 30.0
+	var points := PackedVector2Array()
+	if expanded:
+		points.append(center + Vector2(4.0, -6.0) * tri_scale)
+		points.append(center + Vector2(4.0, 6.0) * tri_scale)
+		points.append(center + Vector2(-6.0, 0.0) * tri_scale)
+	else:
+		points.append(center + Vector2(-4.0, -6.0) * tri_scale)
+		points.append(center + Vector2(-4.0, 6.0) * tri_scale)
+		points.append(center + Vector2(6.0, 0.0) * tri_scale)
+	node.draw_colored_polygon(points, tri_color)
+
+func _on_deck_fan_toggle_input(event: InputEvent, layer: Control) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not event.double_click:
+		AudioManager.play_sfx("click")
+		_toggle_deck_fan(layer)
 
 func _deck_force_mouse_ignore_tree(node: Node) -> void:
 	if node == null or not is_instance_valid(node):
@@ -736,9 +975,10 @@ func _deck_apply_copy_choice(layer: Control, card_data: CardData) -> void:
 		else:
 			big_card.remove_meta("copy_uid")
 		big_card.setup(card_data, false, false, false, preview_level)
-		big_card.set_display_size(Vector2(280, 392))
+		big_card.set_display_size(DECK_PREVIEW_BIG_CARD_SIZE)
 		big_card.price_panel_background_enabled = false
 		big_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_deck_force_mouse_ignore_tree(big_card)
 	var info: Variant = layer.get_meta("preview_info", null)
 	if info is RichTextLabel and is_instance_valid(info):
 		(info as RichTextLabel).text = _deck_info_bbcode(card_data, preview_level)

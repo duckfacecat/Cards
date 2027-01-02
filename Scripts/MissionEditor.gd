@@ -608,12 +608,21 @@ func _selected_mission() -> MissionData:
 					return null
 				return _missions[_selected_index]
 
+# v187: пока форма ЗАПОЛНЯЕТСЯ из миссии, сигналы виджетов (toggled/value_changed
+# от программной установки значений) не должны писать в модель СТАРЫЕ значения
+# полей — иначе у выбранной миссии ЗАТИРАЛИСЬ кампания и порядок (чекбокс
+# диалогов и счётчик порядка срабатывают раньше, чем обновлены эти поля).
+var _applying_selection := false
+
 func _apply_selection() -> void:
 				var mission := _selected_mission()
 				var has_mission := mission != null
+				# v187: см. _applying_selection — заполнение формы не правит модель.
+				_applying_selection = true
 				for child in _form_box.get_children():
 					child.visible = has_mission or child.name == "FormEmptyHint"
 				if not has_mission:
+					_applying_selection = false
 					return
 				# v61: поля показывают ЛОКАЛИЗОВАННЫЙ текст (если поле хранит
 				# ключ mission_N — перевод по текущему языку), а в переменных
@@ -651,6 +660,7 @@ func _apply_selection() -> void:
 				_refresh_battle_dialogue_rows()
 				# v78: динамические строки формы перекрашиваются под текущую тему.
 				ThemeManager.apply(self)
+				_applying_selection = false   # v187: форма заполнена — правки снова пишутся в модель
 
 # v47: выбрать в OptionButton элемент с заданной metadata ("" — «— нет —»).
 func _select_option_by_meta(picker: OptionButton, meta_value: String) -> void:
@@ -664,6 +674,8 @@ func _select_option_by_meta(picker: OptionButton, meta_value: String) -> void:
 				picker.select(0)
 
 func _on_form_changed(_text: String = "") -> void:
+				if _applying_selection:   # v187: форма заполняется из миссии — модель не трогаем
+					return
 				var mission := _selected_mission()
 				if mission == null:
 					return

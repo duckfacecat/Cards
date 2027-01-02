@@ -291,7 +291,7 @@ func _get_random_sfx_path(key: String) -> String:
 	# (res://assets/Sounds/sfx/<ключ>/), потом одиночные файлы.
 	# v37: случайный выбор БЕЗ ПОВТОРА — подряд дважды один и тот же
 	# файл одного ключа не играет.
-	var folder_variants := _collect_folder_variants(key)
+	var folder_variants := _collect_folder_variants_cached(key)   # v188: кэш листинга
 	if not folder_variants.is_empty():
 		return _pick_non_repeating(key, folder_variants)
 	var base_path := ""
@@ -353,6 +353,23 @@ func _collect_folder_variants(key: String) -> Array:
 			found.append(full_path)
 	return found
 
+# v188: ЛИСТИНГ ПАПКИ ВАРИАНТОВ — КЭШ НА 3000 МС. _collect_folder_variants (DirAccess.open
+# + перечень файлов) вызывался на КАЖДЫЙ play_sfx/has_sfx. Обёртка с TTL; исходная функция
+# не менялась. Новый файл звука в папке подхватится в течение 3 секунд.
+const FOLDER_VARIANTS_CACHE_TTL_MSEC := 3000
+var _folder_variants_cache: Dictionary = {}   # ключ -> {"variants": Array, "ticks": int}
+
+func _collect_folder_variants_cached(key: String) -> Array:
+	var now := Time.get_ticks_msec()
+	if _folder_variants_cache.has(key):
+		var entry: Dictionary = _folder_variants_cache[key]
+		if now - int(entry.get("ticks", 0)) < FOLDER_VARIANTS_CACHE_TTL_MSEC:
+			var cached_variants: Array = entry.get("variants", [])
+			return cached_variants
+	var variants: Array = _collect_folder_variants(key)
+	_folder_variants_cache[key] = {"variants": variants, "ticks": now}
+	return variants
+
 func play_sfx(sound_key: String, volume_db: float = 0.0) -> void:
 	var path = _get_random_sfx_path(sound_key)
 	if path != "":
@@ -360,7 +377,7 @@ func play_sfx(sound_key: String, volume_db: float = 0.0) -> void:
 
 func has_sfx(sound_key: String) -> bool:
 	# v88: есть ли свой звук для ключа (папка variants, файл или резерв).
-	if not _collect_folder_variants(sound_key).is_empty():
+	if not _collect_folder_variants_cached(sound_key).is_empty():   # v188: кэш листинга
 		return true
 	if SOUNDS.has(sound_key) and ResourceLoader.exists(SOUNDS[sound_key]):
 		return true

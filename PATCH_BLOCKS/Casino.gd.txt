@@ -1,0 +1,395 @@
+ПАТЧ-БЛОКИ Casino.gd — патч v194 (v189 + v193 + v194 одним патчем).
+База: Scripts/Casino.gd из сборки v190 (GitHub + обучение v187 + самопроверка v187 + оптимизация v188 + ядро правил боя v190).
+Каждый блок применяется к файлу Scripts/Casino.gd базы: «ЗАМЕНИТЬ функцию целиком» —
+найти функцию по строке-подписи (строка «В БАЗЕ…», если подпись в базе другая) и заменить её
+от этой строки до конца тела (до первой строки без отступа, не считая пустых строк);
+«ДОБАВИТЬ» — вставить строки блока ПЕРЕД указанной строкой базы (строку базы не трогать;
+пустая строка-разделитель после вставляемого блока сохраняется).
+Порядок применения — сверху вниз. Результат проверен побайтно (verify_blocks.py):
+сумма блоков = файл Scripts/Casino.gd из архива PATCH_BLOCKS/… побайтно совпадает с рабочей копией.
+
+===============================================================================
+ДОБАВИТЬ (новые строки):
+ПЕРЕД строкой:
+const SAFE_EVERY_ROUNDS := 5
+-------------------------------------------------------------------------------
+const CardCatalogGridScript := preload("res://Scripts/CardCatalogGrid.gd")   # v193: сетка карт с ленивой сборкой
+
+КОНЕЦ БЛОКА
+===============================================================================
+ЗАМЕНИТЬ функцию целиком:
+func _refresh_screen_theme() -> void:
+-------------------------------------------------------------------------------
+func _refresh_screen_theme() -> void:
+		ThemeManager.apply(self)
+		# v104: экран ЗАБЕГА перекрашивается СРАЗУ в цвета новой темы — зоны
+		# читают палитру при построении (см. _zone_panel/_make_offer_cell).
+		# v178: страница ПОДГОТОВКИ (каталог + панель слотов + змейка) раньше
+		# строилась ОДИН раз и после смены темы оставалась в старых цветах —
+		# теперь она ПЕРЕСОБИРАЕТСЯ, а второй проход apply приводит к палитре
+		# и её свежепостроенные элементы.
+		_picker_dirty = true
+		_picker_slots_signature = ""
+		_refresh_all()
+		# v194: второй проход ThemeManager.apply перенесён в конец _do_refresh_all —
+		# пересборка экрана теперь отложена, докраска выполняется ПОСЛЕ неё.
+		_theme_pass_after_refresh = true
+КОНЕЦ БЛОКА
+===============================================================================
+ЗАМЕНИТЬ функцию целиком:
+func _populate_run_picker() -> void:
+-------------------------------------------------------------------------------
+func _populate_run_picker() -> void:
+		if _picker_grid == null:
+			return
+		var pool: Array = _run_picker_pool()
+		# v193: ленивая сборка сетки (Scripts/CardCatalogGrid.gd): за один кадр — заглушки
+		# ФИНАЛЬНОГО размера с тоном выбранной/невыбранной карты, настоящие Card — по бюджету
+		# кадра; при пересборке плитки с той же сигнатурой контента не пересоздаются.
+		var build_stub := func(card_data: CardData) -> Control:
+			var stub: Control = CardCatalogGridScript.make_stub(_picker_tile_size, LocX.t(str(card_data.title)), 13, true)
+			stub.modulate = Color(1.0, 1.0, 1.0, 1.0) if _run_picker_selected.has(card_data) else Color(1.0, 1.0, 1.0, 0.72)
+			return stub
+		var build_tile := func(card_data: CardData) -> Control:
+			var card := Card.new()
+			card.hide_price_and_energy = true
+			# v161: уровень и обложка плитки — ВЫБРАННОЙ копии (ПКМ-меню), как в
+			# пикере перед обычной битвой; без выбора — прежний вид карты.
+			var tile_uid := _run_picker_selected_uid(card_data)
+			var tile_main_uid := maxi(0, Global.get_main_copy_uid(card_data))
+			if tile_uid > 0 and tile_uid != tile_main_uid:
+				card.set_meta("copy_uid", tile_uid)
+			card.setup(card_data, false, false, false, _run_picker_tile_level(card_data))
+			# v188: плитка пикера — декоративная: не слушает кадры, физику и ввод.
+			card.set_process(false)
+			card.set_physics_process(false)
+			card.set_process_input(false)
+			card.price_panel_background_enabled = false
+			# v176: плитка — размер ОБЩЕЙ раскладки (заполняет ширину колонки).
+			card.set_display_size(_picker_tile_size)
+			card.set_meta("picker_card_data", card_data)
+			# v120: при наведении (выделении) карты видно, КАКИЕ КЛАССЫ она
+			# сможет выбрать (привязка классов к перкам — см. _class_required_traits).
+			card.tooltip_text = _picker_classes_tip(card_data)
+			card.modulate = Color(1.0, 1.0, 1.0, 1.0) if _run_picker_selected.has(card_data) else Color(1.0, 1.0, 1.0, 0.72)
+			var picked_data := card_data
+			var picked_card := card
+			card.pressed.connect(func(_emitted_card: Card) -> void:
+				_run_picker_toggle(picked_data, picked_card)
+			)
+			# v161: ПКМ по плитке — МЕНЮ ВЫБОРА КОПИИ (как перед обычной битвой).
+			card.preview_show.connect(_on_run_picker_preview_show.bind(card, card_data))
+			return card
+		var tile_signature := func(card_data: CardData) -> String:
+			return "%s|%d|%d|%d" % [card_data.get_progress_key(), _run_picker_selected_uid(card_data), _run_picker_tile_level(card_data), Global.get_owned_card_count(card_data)]
+		CardCatalogGridScript.populate(_picker_grid, pool, build_stub, build_tile, tile_signature)
+КОНЕЦ БЛОКА
+===============================================================================
+ЗАМЕНИТЬ функцию целиком:
+func _handle_casino_result(result: Dictionary) -> void:
+-------------------------------------------------------------------------------
+func _handle_casino_result(result: Dictionary) -> void:
+		# v189: результат боя получен — отложенные сохранения пишутся сразу.
+		Global.flush_pending_saves()
+		# v98: КАЗИНО (отдельный режим) — своя обработка результата:
+		# ставка уже списана при старте, ПОБЕДА возвращает ставку ×2.
+		if str(result.get("kind", "")) == "casino_mode":
+				var mode_bet := int(result.get("bet", 0))
+				if bool(result.get("win", false)):
+						var mode_payout := maxi(0, mode_bet * 2)
+						Global.player_bbucks = int(Global.player_bbucks) + mode_payout
+						_show_banner(LocX.t("casino_mode_win") % mode_payout, Color(0.55, 1.0, 0.55))
+				else:
+						_show_banner(LocX.t("casino_mode_lose") % mode_bet, Color(1.0, 0.55, 0.45))
+				return
+		var is_win := bool(result.get("win", false))
+		# v90: ставки боя больше не существуют (казино — ОТДЕЛЬНЫЙ режим);
+		# любой результат обрабатывается как раунд забега.
+		var run := Global.casino_run
+		if run.is_empty():
+				return
+		var round_index := int(result.get("round", int(run.get("round", 1))))
+		var dead_ids: Array = result.get("dead_ids", [])
+		# Временные карты исчезают после боя при любом исходе.
+		run["temp_ids"] = []
+		# v88: ДУБЛЁР — первая погибшая карта забега возвращается в колоду
+		# с ПОЛОВИНОЙ атаки (списывается один заряд, карта не выбывает).
+		var standin_saved_id := ""
+		if int(run.get("standin_ready", 0)) > 0 and not dead_ids.is_empty():
+				standin_saved_id = str(dead_ids[0])
+				dead_ids.remove_at(0)
+				run["standin_ready"] = int(run.get("standin_ready", 0)) - 1
+				if not run["deck_ids"].has(standin_saved_id):
+						run["deck_ids"].append(standin_saved_id)
+				_apply_standin_attack_halving(run, standin_saved_id)
+		if is_win:
+				# v85: Аптечка — первая погибшая СВОЯ карта возвращается в забег.
+				var saved_id := ""
+				if bool(run.get("medkit_next", false)):
+						run["medkit_next"] = false
+						for dead_id_value in dead_ids:
+								var dead_id := str(dead_id_value)
+								if saved_id.is_empty() and run["deck_ids"].has(dead_id):
+										saved_id = dead_id
+										continue
+								run["deck_ids"].erase(dead_id)
+								# v137: погибшая карта запоминается — её можно ВЫКУПИТЬ редким
+								# товаром «ВОСКРЕШЕНИЕ» в витрине (цена зависит от прокачки).
+								var dead_pool_raw: Variant = run.get("dead_pool", [])
+								var dead_pool: Array = dead_pool_raw if dead_pool_raw is Array else []
+								if not dead_pool.has(dead_id):
+										dead_pool.append(dead_id)
+								run["dead_pool"] = dead_pool
+				else:
+						for dead_id_value in dead_ids:
+								var dead_id := str(dead_id_value)
+								run["deck_ids"].erase(dead_id)
+								# v137: погибшая карта запоминается — её можно ВЫКУПИТЬ редким
+								# товаром «ВОСКРЕШЕНИЕ» в витрине (цена зависит от прокачки).
+								var dead_pool_raw: Variant = run.get("dead_pool", [])
+								var dead_pool: Array = dead_pool_raw if dead_pool_raw is Array else []
+								if not dead_pool.has(dead_id):
+										dead_pool.append(dead_id)
+								run["dead_pool"] = dead_pool
+				# v95: сумма берётся из боя (chips_earned — экран результата показывает ИМЕННО
+				# её); запасная формула — те же Global-константы (дивиденды уже внутри).
+				# v98: износ карт ПЕРЕНОСИТСЯ в следующий раунд.
+				_store_run_wear(run, result)
+				var dividends := int(run.get("dividends", 0))
+				var chips := int(result.get("chips_earned", 0))
+				if chips <= 0:
+						chips = Global.CASINO_ROUND_CHIP_BASE + Global.CASINO_ROUND_CHIP_PER_ROUND * round_index + Global.CASINO_DIVIDEND_CHIPS * dividends
+				run["chips"] = int(run.get("chips", 0)) + chips
+				# v109: классовые фишки за каждую победу (перк класса).
+				var class_chips := int((run.get("class_effects", {}) as Dictionary).get("chips_win", 0))
+				if class_chips > 0:
+						run["chips"] = int(run.get("chips", 0)) + class_chips
+				# v169: «ФИШКИ ЗА БОЙ» (трек прогрессии) — бонус к награде за КАЖДУЮ победу.
+				var battle_chips_bonus := Global.casino_battle_chips_bonus()
+				if battle_chips_bonus > 0:
+						run["chips"] = int(run.get("chips", 0)) + battle_chips_bonus
+				# v165: ПРОГРЕССИЯ ЗАБЕГА — заработанные фишки двигают уровни (победа
+				# раунда + классовый бонус; кражи в бою уже начислены в Battle.gd).
+				# v171: в активном забеге фишки уходят в ОТЛОЖЕННЫЙ счёт — уровень
+				# трека посреди забега НЕ растёт; зачисление и баннер открытых
+				# уровней — при завершении забега (_flush_run_progression зовут
+				# уход с наградой, поражение, отступление и сброс забега).
+				var progress_gain := chips + class_chips + battle_chips_bonus
+				if progress_gain > 0:
+						Global.add_casino_progression_chips(progress_gain)
+				# v88: ДОБЫТЧИК — +2 материи в сейф за каждую победу (за уровень).
+				var miner_levels := int(run.get("miner", 0))
+				if miner_levels > 0:
+						var miner_pending: Dictionary = run.get("pending", {})
+						miner_pending["material"] = int(miner_pending.get("material", 0)) + MINER_MATERIAL_PER_WIN * miner_levels
+						run["pending"] = miner_pending
+				# v88: ДОЛГ — возврат по 5 фишек после каждой победы.
+				var loan_debt := int(run.get("loan_debt", 0))
+				if loan_debt > 0:
+						var loan_repay := mini(LOAN_REPAY_PER_WIN, loan_debt)
+						loan_repay = mini(loan_repay, int(run.get("chips", 0)))
+						run["loan_debt"] = loan_debt - loan_repay
+						run["chips"] = int(run.get("chips", 0)) - loan_repay
+				# v90: последствия боя — стук адреналина и самозатухание стука.
+				_process_post_battle_care(run, true)
+				var loot_text := _roll_loot(run)
+				# v137: добыча — АВТОМАТИЧЕСКИ в сейф (сейф открыт): ресурсы из
+				# инвентаря/панели фишек улетают в сейф с анимацией полёта.
+				if bool(run.get("safe_ready", false)):
+						var loot_pending_raw: Variant = run.get("pending", {})
+						if loot_pending_raw is Dictionary and not (loot_pending_raw as Dictionary).is_empty():
+								var loot_flash: Dictionary = (loot_pending_raw as Dictionary).duplicate(true)
+								var auto_bank_text := _auto_bank_pending(run)
+								if not auto_bank_text.is_empty():
+										loot_text += "  " + auto_bank_text
+										call_deferred("_play_safe_deposit_animation", 0, loot_flash)
+				# v109: перк класса «сейф чаще» — каждый 4-й раунд вместо 5-го.
+				var safe_rounds_value := int((run.get("class_effects", {}) as Dictionary).get("safe_rounds", SAFE_EVERY_ROUNDS))
+				if safe_rounds_value > 0 and round_index % safe_rounds_value == 0:
+						run["safe_ready"] = true
+						# v95: при ПОЯВЛЕНИИ сейфа все текущие фишки отправляются в сейф КОПИЕЙ:
+						# в сейф уходит столько, сколько было в наличии, и столько же нераспоряжённых
+						# остаётся у игрока. Монетки летят из индикатора фишек (анимация на экране).
+						var safe_deposit := int(run.get("chips", 0))
+						# v107: снимок ВСЕЙ накопленной добычи ДО авто-сдачи — он уходит
+						# в анимацию полёта в сейф (фишки + B$/золото/материя).
+						var pending_snapshot: Variant = run.get("pending", {})
+						var pending_flash: Dictionary = (pending_snapshot as Dictionary).duplicate(true) if pending_snapshot is Dictionary else {}
+						run["safe_flash_pending"] = pending_flash
+						if safe_deposit > 0:
+								Global.casino_safe_chips = int(Global.casino_safe_chips) + safe_deposit
+								run["safe_flash_chips"] = safe_deposit
+								loot_text += "  " + (LocX.t("casino_safe_auto_deposit_d") % safe_deposit)
+						# v92: непригодная в забеге добыча сразу убирается в сейф,
+						# чтобы не сгореть при поражении (п. отзыва про сейф).
+						var banked_text := _auto_bank_pending(run)
+						if not banked_text.is_empty():
+								loot_text += "  " + banked_text
+				run["round"] = round_index + 1
+				# v110: следующая сцена боя ПРОГРУЖАЕТСЯ УЖЕ В МЕНЮ (антилаг).
+				_preload_battle_scene()
+				# v108: КАЖДЫЙ ХОД КАРТЫ УСИЛИВАЮТСЯ (отзыв) — после победы
+				# каждая карта колоды забега навсегда +1 к атаке и +1 к защитам.
+				var growth_text := _apply_round_growth(run, round_index + 1)
+				# v109: КЛАСС — опыт забега (каденс перков) и рост параметров.
+				var class_text := _apply_class_progress(run)
+				# v169: ОСЛОЖНЕНИЕ СЛЕДУЮЩЕГО РАУНДА добавляется СРАЗУ после победы
+				# (раньше — молча при запуске следующего боя) и пишется НА ЭКРАН.
+				var new_mod_text := _advance_run_modifier()
+				# v86: залог — счётчик этапов тикает после каждого ПРОЙДЕННОГО раунда.
+				var returned_names: Array[String] = []
+				var absent_cards: Dictionary = run.get("absent_cards", {})
+				for absent_key_value in absent_cards.keys():
+						var absent_key := str(absent_key_value)
+						var absent_left := maxi(0, int(absent_cards[absent_key]) - 1)
+						if absent_left <= 0:
+								absent_cards.erase(absent_key)
+								var returned_data := _owned_card_by_id(absent_key)
+								returned_names.append(LocX.t("unknown_card") if returned_data == null else Loc.get_text(returned_data.title))
+						else:
+								absent_cards[absent_key] = absent_left
+				run["absent_cards"] = absent_cards
+				# v97: МЕЖДУ РАУНДАМИ — один предмет ухода (лёд/покраска/массаж)
+				# БЕЗ НАКОПЛЕНИЯ: пока предыдущий не израсходован, новый не выдаётся.
+				var care_gift_text := _grant_between_round_care(run)
+				var banner_text := "%s  %s" % [LocX.t("casino_win_round") % round_index, loot_text]
+				if not saved_id.is_empty():
+						var saved_name := LocX.t("unknown_card")
+						var saved_data := _owned_card_by_id(saved_id)
+						if saved_data != null:
+								saved_name = Loc.get_text(saved_data.title)
+						banner_text += "  " + (LocX.t("casino_medkit_saved") % saved_name)
+				if not standin_saved_id.is_empty():
+						banner_text += "  " + LocX.t("casino_standin_used")
+						if not returned_names.is_empty():
+								banner_text += "  " + (LocX.t("casino_pledge_returned") % ", ".join(returned_names))
+				# v97: текст о выданном предмете ухода — в общий баннер победы.
+				if not care_gift_text.is_empty():
+						banner_text += "  " + care_gift_text
+				# v108: усиление карт за раунд — в общий баннер победы.
+				if not growth_text.is_empty():
+						banner_text += "  " + growth_text
+				# v109: рост класса и готовность перка — в общий баннер победы.
+				if not class_text.is_empty():
+						banner_text += "  " + class_text
+				# v107: карта, оставленная «отдыхать» на столе, ПОЛНОСТЬЮ
+				# восстановилась (износ, ушибы и стук сняты) — текст в баннер.
+				var rest_text := _apply_rest_heal(run)
+				if not rest_text.is_empty():
+						banner_text += "  " + rest_text
+				# v98: сколько урона пережили карты (этот урон остался с ними).
+				var wear_text := _wear_banner_suffix(result)
+				if not wear_text.is_empty():
+						banner_text += "  " + wear_text
+				# v169: бонус «фишки за бой» — в общий баннер победы.
+				if battle_chips_bonus > 0:
+						banner_text += "  " + (LocX.t("casino_battle_chips_banner_d") % battle_chips_bonus)
+				# v169: осложнение следующего раунда — в общий баннер победы.
+				if not new_mod_text.is_empty():
+						banner_text += "  " + new_mod_text
+				_show_banner(banner_text, Color(0.55, 1.0, 0.55))
+				# v129: 12-раундового ФИНАЛА больше нет — забег продолжается, пока
+				# игрок не умрёт или не уйдёт с наградой (кнопка в меню забега).
+		else:
+				# v88: СТРАХОВКА — забег продолжается ценой половины фишек.
+				if int(run.get("insurance", 0)) > 0 and int(run.get("chips", 0)) > 0:
+						run["insurance"] = int(run.get("insurance", 0)) - 1
+						var chips_left := int(run.get("chips", 0))
+						run["chips"] = chips_left - int(ceil(float(chips_left) / 2.0))
+						for insurance_dead_value in dead_ids:
+								run["deck_ids"].erase(str(insurance_dead_value))
+						# v98: износ переносится и в страховом раунде.
+						_store_run_wear(run, result)
+						_process_post_battle_care(run, true)
+						# v109: класс — участие в битве и рост (страховка = пройденная битва).
+						_apply_class_progress(run)
+						# v97: страховой раунд тоже «пройден» — выдаём предмет ухода.
+						var insurance_care_text := _grant_between_round_care(run)
+						# v169: страховой раунд тоже «пройден» — осложнение добавляется и
+						# сразу ПОКАЗЫВАЕТСЯ (как после победы); ПЕРВЫЙ бой (раунд 1)
+						# остаётся БЕЗ осложнений и при страховой пересдаче.
+						var insurance_mod_text := ""
+						if round_index >= 2:
+								insurance_mod_text = _advance_run_modifier()
+						var insurance_text := LocX.t("casino_insurance_used")
+						if not insurance_care_text.is_empty():
+								insurance_text += "  " + insurance_care_text
+						if not insurance_mod_text.is_empty():
+								insurance_text += "  " + insurance_mod_text
+						# v107: отдыхавшая карта полностью восстанавливается и при
+						# страховом раунде (бой она тоже пропустила).
+						var insurance_rest_text := _apply_rest_heal(run)
+						if not insurance_rest_text.is_empty():
+								insurance_text += "  " + insurance_rest_text
+						_show_banner(insurance_text, Color(1.0, 0.85, 0.4))
+						# v165: краденые в этом бою фишки уже в прогрессии — пишем профиль.
+						Global.save_player_profile()
+						_refresh_all()
+						return
+				# v84: поражение завершает забег — фишки и незабаненная добыча теряются,
+				# опыт карт остаётся (начислен боем).
+				# v165: прогрессию поражение НЕ сбрасывает: заработанные фишки (в т.ч.
+				# кражи этого боя) остаются в прогрессии — сохраняем профиль.
+				# v171: забег завершён — отложенные фишки зачисляются ТЕПЕРЬ; уровни,
+				# открывшиеся ПОСЛЕ забега, показывает баннер поражения.
+				Global.save_player_profile()
+				var defeat_progression_text := _flush_run_progression()
+				Global.casino_run = {}
+				var defeat_text := LocX.t("casino_run_ended")
+				if not defeat_progression_text.is_empty():
+						defeat_text += "  " + defeat_progression_text
+				_show_banner(defeat_text, Color(1.0, 0.55, 0.45))
+				# v92: возвращаемся к выбору карт — сетка пересоберётся.
+				_run_picker_selected.clear()
+				_picker_dirty = true
+КОНЕЦ БЛОКА
+===============================================================================
+ДОБАВИТЬ (новые строки):
+ПЕРЕД строкой:
+func _refresh_all() -> void:
+-------------------------------------------------------------------------------
+# v194: очередь обновления экрана — _refresh_all только ставит флаг; тело выполняется
+# ОДИН раз за кадр (call_deferred), даже если за кадр его попросили несколько раз
+# (покупка, дроп предмета, миграция — раньше каждое обращение пересобирало экран синхронно).
+var _refresh_all_queued: bool = false
+# v194: флаг докраски темы ПОСЛЕ отложенной пересборки (ставит _refresh_screen_theme;
+# сбрасывается в конце _do_refresh_all).
+var _theme_pass_after_refresh: bool = false
+
+КОНЕЦ БЛОКА
+===============================================================================
+ЗАМЕНИТЬ функцию целиком:
+func _refresh_all() -> void:
+-------------------------------------------------------------------------------
+func _refresh_all() -> void:
+		if _refresh_all_queued:
+			return
+		_refresh_all_queued = true
+		call_deferred("_do_refresh_all")
+КОНЕЦ БЛОКА
+===============================================================================
+ДОБАВИТЬ (новые функции):
+ПЕРЕД строкой:
+# v158: Миграция на объединённый класс: карты «криптограбителя» (robber)
+-------------------------------------------------------------------------------
+func _do_refresh_all() -> void:
+		_refresh_all_queued = false
+		# v114: миграция старого забега (сейв до v114) на НОВУЮ систему классов:
+		# старые классы (шулер/бандит/ассасин/мистик) переводятся в новые,
+		# специализации выдаются картам, каждому классу с картами — 2 очка перков.
+		_migrate_run_v114(Global.casino_run)
+		# v158: карты «криптограбителя» переходят в класс «дамагер» (объединение).
+		_migrate_run_v158(Global.casino_run)
+		# v117: перки/очки перков — ПО-КАРТОЧНЫЕ (древо навыков у каждой карты
+		# своё): старый забег конвертируется при первом показе экрана.
+		_ensure_card_trees(Global.casino_run)
+		_refresh_run_tab()
+		# v194: докраска темы после пересборки (перенесена из _refresh_screen_theme:
+		# пересборка теперь отложена, а ThemeManager.apply карты пропускает — плитки
+		# запекают цвета темы при постройке).
+		if _theme_pass_after_refresh:
+			_theme_pass_after_refresh = false
+			ThemeManager.apply(self)
+
+КОНЕЦ БЛОКА
+===============================================================================

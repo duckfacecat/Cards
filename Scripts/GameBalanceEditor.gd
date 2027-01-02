@@ -95,6 +95,13 @@ const COMBAT_SETTING_GROUPS := {
 	"Водяной щит": [
 		{"key": "water_shield_energy_cost", "label": "Стоимость щита · энергия", "min": 0.0, "max": 20.0, "step": 1.0},
 		{"key": "water_shield_damage_multiplier", "label": "Щит · множитель получаемого урона", "min": 0.0, "max": 3.0, "step": 0.05}
+	],
+	# v187: СПОСОБНОСТИ ИГРОКА — цена энергии (стан/очистка/шлепок) и сила шлепка.
+	"Способности игрока": [
+		{"key": "stun_energy_cost", "label": "Стан · энергия", "min": 0.0, "max": 20.0, "step": 1.0},
+		{"key": "cleanse_energy_cost", "label": "Очистка · энергия", "min": 0.0, "max": 20.0, "step": 1.0},
+		{"key": "slap_energy_cost", "label": "Шлепок · энергия", "min": 0.0, "max": 20.0, "step": 1.0},
+		{"key": "slap_defense_amount", "label": "Шлепок · прибавка к защите", "min": 1.0, "max": 50.0, "step": 1.0}
 	]
 }
 

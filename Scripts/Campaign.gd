@@ -28,6 +28,7 @@ signal closed
 
 const MissionScript := preload("res://Scripts/MissionData.gd")
 const UiStyle := preload("res://Scripts/UiStyle.gd")
+const CardCatalogGridScript := preload("res://Scripts/CardCatalogGrid.gd")   # v193: сетка карт с ленивой сборкой
 
 var _missions: Array[MissionData] = []
 var _map_canvases: Array[Control] = []
@@ -473,48 +474,64 @@ func _populate_card_picker(grid: GridContainer, counter: Label) -> void:
 				var pool := _picker_pool()
 				# Нет карт под требование — показываем все доступные (бой не блокируем).
 				if pool.is_empty():
-								for card_data in CardDatabase.get_player_cards(true):
-												if card_data == null or card_data.is_team_special or card_data.defense > 0:
-																continue
-												if Global.get_owned_card_count(card_data) <= 0:
-																continue
-												pool.append(card_data)
+					for card_data in CardDatabase.get_player_cards(true):
+						if card_data == null or card_data.is_team_special or card_data.defense > 0:
+							continue
+						if Global.get_owned_card_count(card_data) <= 0:
+							continue
+						pool.append(card_data)
 				var preset_keys: Array[String] = []
 				for deck_card in Global.player_deck:
-								if deck_card != null:
-												preset_keys.append(deck_card.get_progress_key())
+					if deck_card != null:
+						preset_keys.append(deck_card.get_progress_key())
+				# v193: ленивая сборка пикера (Scripts/CardCatalogGrid.gd): состав из колоды
+				# выбирается СРАЗУ для всех карт (счётчик в хвосте функции), за один кадр ставят
+				# заглушки ФИНАЛЬНОГО размера с тоном выбранной/невыбранной карты, настоящие
+				# Card собираются по бюджету кадра; тон задаётся СРАЗУ и заглушке, и плитке.
 				for card_data in pool:
-								# v53: было var mini — затенение встроенной функции mini() (при
-								# предупреждениях «как ошибка» ломало компиляцию Campaign.gd целиком,
-								# поэтому НЕ ОТКРЫВАЛСЯ ВЫБОР КАРТ ПЕРЕД МИССИЕЙ).
-								var picker_card := Card.new()
-								# v56: флаг ДО setup — счётчик энергии сверху карты не появляется;
-								# уровень — уровень ВЫБРАННОЙ копии (замена копией по ПКМ).
-								picker_card.hide_price_and_energy = true
-								picker_card.setup(card_data, false, false, false, _picker_level_for(card_data))
-								# v66: размер карт — как в выборе колоды перед боем.
-								picker_card.set_display_size(Card.CARD_SIZE)
-								if preset_keys.has(card_data.get_progress_key()) and _picker_selected.size() < _picker_max_cards:
-												_picker_selected.append(card_data)
-												picker_card.modulate = Color(1.0, 1.0, 1.0)
-								else:
-												picker_card.modulate = Color(1.0, 1.0, 1.0, 0.72)
-								# v53: Card.pressed эмитится С КАРТОЙ-аргументом — лямбда обязана
-								# принимать параметр (иначе ошибка «Method expected 0 argument(s)»).
-								picker_card.pressed.connect(func(_picked_card: Card):
-												AudioManager.play_sfx("click")
-												var picked_index := _picker_selected.find(card_data)
-												if picked_index >= 0:
-																_picker_selected.remove_at(picked_index)
-																picker_card.modulate = Color(1.0, 1.0, 1.0, 0.72)
-												elif _picker_selected.size() < _picker_max_cards:
-																_picker_selected.append(card_data)
-																picker_card.modulate = Color(1.0, 1.0, 1.0)
-												_refresh_picker_counter(counter)
-								)
-								# v56: ПКМ по карте — информация (как в бою) и «ЗАМЕНИТЬ КОПИЕЙ».
-								picker_card.preview_show.connect(_on_picker_preview_show.bind(picker_card, card_data))
-								grid.add_child(picker_card)
+					if preset_keys.has(card_data.get_progress_key()) and _picker_selected.size() < _picker_max_cards:
+						_picker_selected.append(card_data)
+				var picker_tone := func(card_data: CardData) -> Color:
+					return Color(1.0, 1.0, 1.0) if _picker_selected.has(card_data) else Color(1.0, 1.0, 1.0, 0.72)
+				var build_stub := func(card_data: CardData) -> Control:
+					var stub: Control = CardCatalogGridScript.make_stub(Card.CARD_SIZE, LocX.t(str(card_data.title)), 13, true)
+					stub.modulate = picker_tone.call(card_data) as Color
+					return stub
+				var build_tile := func(card_data: CardData) -> Control:
+					# v53: было var mini — затенение встроенной функции mini() (при
+					# предупреждениях «как ошибка» ломало компиляцию Campaign.gd целиком,
+					# поэтому НЕ ОТКРЫВАЛСЯ ВЫБОР КАРТ ПЕРЕД МИССИЕЙ).
+					var picker_card := Card.new()
+					# v56: флаг ДО setup — счётчик энергии сверху карты не появляется;
+					# уровень — уровень ВЫБРАННОЙ копии (замена копией по ПКМ).
+					picker_card.hide_price_and_energy = true
+					picker_card.setup(card_data, false, false, false, _picker_level_for(card_data))
+					# v188: плитка выбора карт — декоративная: не слушает кадры, физику и ввод.
+					picker_card.set_process(false)
+					picker_card.set_physics_process(false)
+					picker_card.set_process_input(false)
+					# v66: размер карт — как в выборе колоды перед боем.
+					picker_card.set_display_size(Card.CARD_SIZE)
+					picker_card.modulate = picker_tone.call(card_data) as Color
+					# v53: Card.pressed эмитится С КАРТОЙ-аргументом — лямбда обязана
+					# принимать параметр (иначе ошибка «Method expected 0 argument(s)»).
+					picker_card.pressed.connect(func(_picked_card: Card):
+						AudioManager.play_sfx("click")
+						var picked_index := _picker_selected.find(card_data)
+						if picked_index >= 0:
+							_picker_selected.remove_at(picked_index)
+							picker_card.modulate = Color(1.0, 1.0, 1.0, 0.72)
+						elif _picker_selected.size() < _picker_max_cards:
+							_picker_selected.append(card_data)
+							picker_card.modulate = Color(1.0, 1.0, 1.0)
+						_refresh_picker_counter(counter)
+					)
+					# v56: ПКМ по карте — информация (как в бою) и «ЗАМЕНИТЬ КОПИЕЙ».
+					picker_card.preview_show.connect(_on_picker_preview_show.bind(picker_card, card_data))
+					return picker_card
+				var tile_signature := func(card_data: CardData) -> String:
+					return "%s|%d|%d" % [card_data.get_progress_key(), _picker_level_for(card_data), Global.get_owned_card_count(card_data)]
+				CardCatalogGridScript.populate(grid, pool, build_stub, build_tile, tile_signature)
 				_refresh_picker_counter(counter)
 
 # v58: все контролы декоративной карты пропускают мышь (как в кабинете):
@@ -1167,8 +1184,6 @@ func _ensure_player_deck() -> void:
 		# Колода игрока: последняя собранная в «В БОЙ»; если пуста — собираем
 		# из карт коллекции. v42: миссия может ЗАДАВАТЬ карты игрока и
 		# ТРЕБОВАНИЯ к колоде (только MILF / только TEEN / одна карта игрока).
-		if not Global.player_deck.is_empty():
-				return
 		var mission_dict: Dictionary = Global.campaign_mission if Global.campaign_mission is Dictionary else {}
 		var requirement := str(mission_dict.get("requirement", "")).strip_edges()
 		var specified_ids: Variant = mission_dict.get("player_cards", [])
@@ -1183,6 +1198,11 @@ func _ensure_player_deck() -> void:
 										deck.append(card_data)
 										break
 		if deck.is_empty():
+				# v187: карты, заданные В МИССИИ, имеют ПРИОРИТЕТ над последней собранной колодой
+				# (раньше колода миссии применялась, только если игрок ещё ни разу не собирал колоду).
+				# Без заданных карт — как раньше: последняя собранная колода, иначе — из коллекции.
+				if not Global.player_deck.is_empty():
+							return
 				for card_data in pool:
 						if card_data == null or card_data.is_team_special or card_data.defense > 0:
 								continue

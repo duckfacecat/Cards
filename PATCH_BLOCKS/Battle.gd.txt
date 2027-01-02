@@ -1,0 +1,148 @@
+ПАТЧ-БЛОКИ Battle.gd — патч v194 (v189 + v193 + v194 одним патчем).
+База: Scripts/Battle.gd из сборки v190 (GitHub + обучение v187 + самопроверка v187 + оптимизация v188 + ядро правил боя v190).
+Каждый блок применяется к файлу Scripts/Battle.gd базы: «ЗАМЕНИТЬ функцию целиком» —
+найти функцию по строке-подписи (строка «В БАЗЕ…», если подпись в базе другая) и заменить её
+от этой строки до конца тела (до первой строки без отступа, не считая пустых строк);
+«ДОБАВИТЬ» — вставить строки блока ПЕРЕД указанной строкой базы (строку базы не трогать;
+пустая строка-разделитель после вставляемого блока сохраняется).
+Порядок применения — сверху вниз. Результат проверен побайтно (verify_blocks.py):
+сумма блоков = файл Scripts/Battle.gd из архива PATCH_BLOCKS/… побайтно совпадает с рабочей копией.
+
+===============================================================================
+ЗАМЕНИТЬ функцию целиком:
+func _show_end_game_ui(is_win: bool) -> void:
+-------------------------------------------------------------------------------
+func _show_end_game_ui(is_win: bool) -> void:
+				if _result_screen_opened:
+						return
+				# v29: одноразовость модификаторов — после боя они снимаются.
+				Global.consume_all_card_battle_modifiers(_used_modifier_keys)
+				_result_screen_opened = true
+				# v189: бой закончен — отложенные сохранения (опыт копий) пишутся сразу.
+				Global.flush_pending_saves()
+				# v181: выживание закончено — сохранённый забег больше не предлагать к продолжению.
+				if _survival_active:
+					Global.clear_survival_save()
+				_result_transition_started = false
+				_busy = false
+				_battle_over = true
+				get_tree().paused = false
+				# v20: звук поражения — РОВНО один раз за бой. На прорыве базы он
+				# уже прозвучал (_lose_sfx_played), здесь он играет только если бой
+				# кончился поражением без прорыва.
+				if not is_win and not _lose_sfx_played:
+						_lose_sfx_played = true
+						AudioManager.play_sfx("lose")
+				if is_instance_valid(end_turn_btn):
+						end_turn_btn.disabled = true
+
+				var result_layer := CanvasLayer.new()
+				result_layer.name = "BattleResultLayer"
+				result_layer.layer = 1000
+				result_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+				add_child(result_layer)
+
+				var bg := ColorRect.new()
+				bg.name = "BattleResultBackground"
+				# v23: экран результата однотонный — ПОБЕДА: белый с чёрными буквами,
+				# ПОРАЖЕНИЕ: чёрный с белыми буквами.
+				# v24: фон почти не затеняет стол (было 0.94) — видна сама доска.
+				bg.color = Color(1.0, 1.0, 1.0, 0.22) if is_win else Color(0.0, 0.0, 0.0, 0.22)
+				bg.set_meta("tm_keep_color", true)
+				bg.z_index = -10
+				bg.mouse_filter = Control.MOUSE_FILTER_STOP
+				bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				result_layer.add_child(bg)
+				Global.register_ui_element(bg, "battle_result.background")
+
+				var center := Control.new()
+				center.name = "BattleResultCenter"
+				center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				center.z_index = 10
+				result_layer.add_child(center)
+				Global.register_ui_element(center, "battle_result.group")
+
+				var panel := PanelContainer.new()
+				panel.name = "BattleResultPanel"
+				# v23: панель ПОДОГНАНА ПО СОДЕРЖИМОМУ — PanelContainer в
+				# CenterContainer растягивается ровно на текст и награды (минимум 660).
+				panel.custom_minimum_size = Vector2(660, 0)
+				panel.mouse_filter = Control.MOUSE_FILTER_STOP
+				# Тема и новые шрифты окна результата.
+				panel.theme = UiStyle.make_theme()
+				# v23: ПОБЕДА — белое поле с чёрной рамкой; ПОРАЖЕНИЕ — чёрное поле
+				# с белой рамкой.
+				var result_frame: Color = Color(0.05, 0.05, 0.06, 1.0) if is_win else Color(0.93, 0.93, 0.95, 1.0)
+				var result_interior: Color = Color(0.99, 0.99, 0.995, 0.99) if is_win else Color(0.02, 0.02, 0.03, 0.99)
+				var style: StyleBox = Global.make_metallic_stylebox(result_interior, result_frame, 4, 16, 12)
+				panel.add_theme_stylebox_override("panel", style)
+				var result_center := CenterContainer.new()
+				result_center.name = "BattleResultCenterBox"
+				result_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				result_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				center.add_child(result_center)
+				result_center.add_child(panel)
+				Global.register_ui_element(panel, "battle_result.panel")
+
+				var content := VBoxContainer.new()
+				content.name = "BattleResultContent"
+				content.alignment = BoxContainer.ALIGNMENT_CENTER
+				content.add_theme_constant_override("separation", 14)
+				content.mouse_filter = Control.MOUSE_FILTER_PASS
+				var result_margin := MarginContainer.new()
+				result_margin.name = "BattleResultMargin"
+				result_margin.add_theme_constant_override("margin_left", 24)
+				result_margin.add_theme_constant_override("margin_top", 20)
+				result_margin.add_theme_constant_override("margin_right", 24)
+				result_margin.add_theme_constant_override("margin_bottom", 20)
+				panel.add_child(result_margin)
+				result_margin.add_child(content)
+				Global.register_ui_element(content, "battle_result.content")
+
+				var title := Label.new()
+				title.name = "BattleResultTitle"
+				# v179: ВЫЖИВАНИЕ — свой заголовок итога (бой бесконечный, «поражение» — не проигрыш).
+				title.text = LocX.t("battle_win") if is_win else LocX.t("survival_result_title" if _survival_active else "battle_lose")
+				title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				title.add_theme_font_size_override("font_size", 42)
+				# v23: чёрный заголовок на белом экране победы, белый — на чёрном экране поражения.
+				title.add_theme_color_override("font_color", Color(0.04, 0.04, 0.05) if is_win else Color(0.97, 0.97, 0.99))
+				var result_heading_font: Font = UiStyle.heading_font()
+				if result_heading_font != null:
+						title.add_theme_font_override("font", result_heading_font)
+				content.add_child(title)
+				var result_title_id := "battle_result.win_title" if is_win else "battle_result.lose_title"
+				Global.register_ui_element(title, result_title_id)
+				# v179: ВЫЖИВАНИЕ — «Прожито ходов: N · Достигнута фаза: P».
+				if _survival_active:
+					var survival_stats := Label.new()
+					survival_stats.name = "SurvivalResultStats"
+					survival_stats.text = LocX.t("survival_result_stats_d_d") % [maxi(0, _survival_turns_survived), _survival_phase]
+					survival_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+					survival_stats.add_theme_font_size_override("font_size", 22)
+					survival_stats.add_theme_color_override("font_color", Color(0.97, 0.97, 0.99))
+					content.add_child(survival_stats)
+
+				# --- НАГРАДЫ ЗА БОЙ (v20; фрагмент и вид — v23) -------------------
+				# Поражение: 25% цены погибших карт + 25% их стоимости в материи +
+				# фрагмент карты (если погибла хотя бы одна своя карта).
+				# Победа: то же + 50% цены выживших (монеты и материя) + обычный пак.
+	# v70: снимок миссии делается ДО выдачи наград — _grant_battle_rewards
+	# снимает флаг кампании в любом исходе, а кнопкам результата он ещё нужен.
+				if Global.campaign_mission is Dictionary and not (Global.campaign_mission as Dictionary).is_empty():
+					_mission_battle_snapshot = (Global.campaign_mission as Dictionary).duplicate(true)
+				var rewards: Dictionary = _grant_battle_rewards(is_win)
+				# v84: КАЗИНО — снимок результата для экрана казино (победа/мёртвые карты).
+				if Global.casino_battle_active:
+						var casino_dead_ids: Array = []
+						for casino_dead_data in _dead_player_card_datas:
+								if casino_dead_data != null:
+										casino_dead_ids.append(str(casino_dead_data.database_id))
+						# v95: фишки забега, заработанные победой (экран результата показывает их;
+						# Casino.gd начисляет ИМЕННО эту сумму — формула одна на оба файла).
+						var casino_chips_earned := 0
+						if is_win and str(Global.casino_battle_meta.get("kind", "")) == "run":
+							casino_chips_earned = _casino_result_chips_earned()
+КОНЕЦ БЛОКА
+===============================================================================

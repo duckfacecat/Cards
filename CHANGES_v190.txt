@@ -1,0 +1,147 @@
+ПАТЧ v190 — ЯДРО ПРАВИЛ БОЯ (три наряда одним патчем: v190 + v191 + v192)
+===========================================================================
+
+Сборка-база: GitHub (HEAD 688f772) + «Обучение» (Campaign.gd) + самопроверка v187 +
+оптимизация v188.
+Файлы патча: Scripts/BattleRules.gd (новый, целиком) и Scripts/Battle.gd (патч-блоками,
+PATCH_BLOCKS/Battle.gd.txt). Другие файлы не тронуты (SelfTest.gd, Card.gd, Casino.gd —
+байт-в-байт как в базе).
+
+ЧТО ЭТО ДАЁТ ИГРОКУ
+  Ничего не меняется в правилах: урон, контратаки, лечение, фланг, анимации, порядок ударов,
+  отложенная смерть мультизащиты — те же. Меняется то, что прогноз при наведении (прогноз
+  защиты своих карт и HP врагов) теперь считает ТЕ ЖЕ формулы, что и реальный бой, и не
+  расходится с ним по 11 известным правилам. Пересчёт прогноза кэшируется — при
+  перетаскивании карты по одним и тем же зонам формула не пересчитывается заново.
+
+СОСТАВ ПАТЧА
+------------
+v190. Ядро (поведение идентично базе)
+  1. Новый Scripts/BattleRules.gd (extends RefCounted, все функции static):
+     • calculate_damage(base: float, steps: Array) -> Dictionary — тело дословно из
+       Battle._calculate_damage_breakdown (параметр назван base по наряду; вспомогательная
+       _format_damage_value — то же тело, что в Battle);
+     • defense_modifiers(connections: Dictionary, balance: Dictionary) -> Dictionary —
+       тело из Battle._get_defense_modifiers без обращения к Card: вместо card.connections —
+       параметр, вместо _combat_value(key, fallback) — balance.get(key, fallback).
+  2. Battle.gd: _calculate_damage_breakdown и _get_defense_modifiers стали обёртками
+     (вызывают BattleRules). Новый помощник Battle._combat_balance() отдаёт раздел combat
+     баланса (Global.game_balance["combat"]). Константа BattleRulesScript (preload) добавлена
+     после CASINO_HEAL_ALL_ZONES_SCALE.
+  Приёмка: F8 → 18 PASS / 0 FAIL против baseline, записанного БАЗОВОЙ сборкой; тексты
+  формул (журнал боя) совпадают, так как шаги формул и их порядок не менялись.
+
+v191. Правила боя и прогноза — одни функции
+  Каждое правило описано ОДИН раз в BattleRules.gd и вызывается и боем, и прогнозом.
+  Правила-«шаги» возвращают {base, steps}; бой считает сумму вместе с текстом формулы для
+  журнала (calculate_damage), прогноз — только сумму (damage_amount, та же арифметика).
+  Бой строит снимок карты Battle._rules_card_state(card) (обычный словарь без Card) на
+  момент удара; прогноз — один раз на подпись стола.
+
+  №   Расхождение (из наряда)                    Где правило теперь                       Кто вызывает
+  1   задняя защита ×2                            BattleRules.enemy_hit_steps              бой: _phase_enemy_attacks,
+      (back_defense_damage_2)                     (параметр back_always_double)             _apply_multi_defense_group_damage;
+                                                                                            прогноз: _forecast_apply_normal_hit
+  2   «Монстр» ×1.5 по передней                   BattleRules.enemy_hit_steps              то же
+  3   «каменная кожа» dmg_cut                     enemy_hit_steps, enraged_hit_steps       то же + _enraged_attack
+  4   месть за стан ×2/×1.5                       stun_revenge_multiplier →                _rules_card_state (снимок карты),
+                                                  attacker.stun_revenge в базе удара        обёртка _casino_stun_revenge_multiplier
+  5   щит забега                                  shield_absorbs (условие) +               бой: _casino_shield_absorb
+                                                  enemy_hit_steps → damage > 0              (эффекты), прогноз: _forecast_apply_normal_hit
+  6   крит / counter_mult / «ЗАРЯД» / «ВЕРЗИЛА»   crit_multiplier → counter_steps          бой: _phase_enemy_attacks,
+                                                                                            _apply_multi_defense_group_damage;
+                                                                                            прогноз: _forecast_simulate_enemy_sequence
+  7   мульти-контратака игрока (_trait_max_attacks) player_hits = max_attacks снимка      прогноз: _forecast_simulate_enemy_sequence
+  8   «ФОКУС» / «ВЕЕР»                            counter_target_bonus                     бой: обёртка _casino_counter_target_bonus
+                                                                                            (история _counter_targets_round), прогноз:
+                                                                                            _forecast_round_target_count (модель порядка
+                                                                                            ударов по слотам)
+  9   лечение: heal_bonus/gift/inspire,           heal_amount, heal_gift, heal_inspire,    бой: _phase_heal, _phase_heal_all_zones;
+      heal_zones_all 75%, щит леченой зоны        heal_all_zone_amount, heal_effect       прогноз: _forecast_initial_state
+  10  фланг: flank_power ×2                       flank_steps                             бой: _phase_flank_attacks;
+                                                                                            прогноз: _forecast_flank_damage
+  11  разъярённая атака: дефолт 1.0 против 2.0    enraged_hit_steps (читает баланс с      бой: _enraged_attack; прогноз:
+                                                  дефолтом 1.0 — как в бою)               _forecast_apply_enraged_hit
+
+  Случайные эффекты (не удалены): параметр deterministic.
+    • крит: бой — бросок randf() < crit_bonus (как раньше, надпись «крит» в журнале
+      сохранена); прогноз — ожидаемый множитель 1 + p×(m−1), генератор не используется;
+    • ловушки BOOBY_TRAPS: бой — два броска (избегание урона / контратака), одна попытка на
+      мультиатаку врага, в стане не работают (v182); прогноз — срабатывание только при
+      гарантированном шансе (≥100%); при обычном балансе 50/50 прогноз показывает удар без
+      ловушки.
+  Анимации, порядок ударов, отложенная смерть мультизащиты НЕ менялись: из боевых функций
+  убран только ручной сбор шагов формул, на их место встали вызовы BattleRules.
+  Обёртки в Battle.gd (сохранили поведение): _casino_stun_revenge_multiplier,
+  _casino_crit_multiplier, _casino_counter_target_bonus, _get_zone_taken_damage_multiplier;
+  _casino_shield_absorb берёт условие из BattleRules.shield_absorbs.
+
+  Особенность боя, найденная при слиянии (НЕ менялась): правило «задняя ×2» записано в бою
+  по-разному — в обычной атаке ×2 только при перке «Монстр» у атакующего
+  (monster_damage_to_back_defense_2), а в группе мультизащиты — всегда ×2
+  (back_defense_damage_2). Чтобы не менять правила боя, оба поведения сохранены в одном
+  правиле через параметр back_always_double; прогноз определяет группу мультизащиты по
+  клону (_forecast_group_defenders — зеркало _collect_multi_defense_attack_groups) и для
+  неё же считает одну контратаку на удар, как делает бой.
+
+v192. Клон состояния и кэш прогноза
+  1. Прогноз считает BattleRules на клоне состояния: Battle._forecast_board_snapshot() один
+     раз на подпись стола строит обычные словари (снимки карт без Card, порядок слотов,
+     связи лечения/фланга по id, раздел combat баланса, множество карт групп мультизащиты).
+     Сценарии прогноза — плоские словари (top/front/back, износ, водяные щиты, щит забега,
+     атака, dead, probability); вместо duplicate(true) на каждый сценарий — поверхностная
+     копия flat-словаря (scenario.duplicate()).
+  2. Кэш _forecast_cache: ключ = подпись стола (_forecast_board_signature) + вид прогноза
+     (D — защита карты, H — HP врага) + id карты / выделенной карты и врага. В подпись входят:
+     id и database_id карт, current_attack/defense/top/front/back, stun_turns, is_enraged,
+     grudge_stunner, is_dirty_top/front/back, is_water_shield_front/back, kill_bonus_attack,
+     потраченный щит забега, connections, auto_locked, heal_connections, flank_connections,
+     id выделенной карты, флаг Alt, настройка «прогноз по умолчанию», КЛЮЧ интерактивного
+     прогноза, ход и хэш модификаторов боя. Сброс кэша — ТОЛЬКО в _clear_interaction_forecast
+     (там же сбрасывается клон); в _clear_combat_forecast сброса НЕТ. Ограничение размера —
+     FORECAST_CACHE_LIMIT (1024 записи), при переполнении кэш очищается.
+
+МЕСТА ВЫЗОВА _clear_combat_forecast() И ПОЧЕМУ КЭШ ТАМ НЕ ЛОМАЕТСЯ
+  • _refresh_combat_forecast (занятый бой / конец боя; прогноз скрыт настройкой) — лишь
+    снимает подсветку с карт; состояние стола не меняется → подпись та же → записи кэша
+    остаются верными (при следующем показе прогноза они переиспользуются).
+  • _clear_interaction_forecast — единственное место сброса кэша и клона (сделано в патче).
+  • preview_interaction_forecast (после установки нового ключа взаимодействия) — дальше
+    состояние стола ВРЕМЕННО меняется (связь/лечение/фланг), а подпись это учитывает:
+    временные связи входят в подпись → пересчёт идёт под другим ключом, «чужие» записи не
+    подставятся.
+  • _update_combat_forecast и _update_all_combat_forecasts — вызываются после смены
+    выделения / Alt / настройки; подпись содержит id выделенной карты, флаг Alt и настройку →
+    другой ключ → пересчёт или попадание в свою запись.
+  Общий принцип: кэш никогда не «залипает», потому что ключ содержит всё, от чего зависит
+    результат; _clear_combat_forecast состояние не меняет.
+
+ПРОВЕРКА (headless, Godot 4.7.2)
+  • статика: табы, нет CR, ни одна функция не удалена, все прочие функции байт-в-байт
+    как в базе; в BattleRules ровно 3 randf() (2 ловушки + 1 крит), в Battle.gd стало
+    на 3 броска меньше — они переехали в правила; SelfTest.gd не тронут;
+  • F8: 18 PASS / 0 FAIL / 0 SKIP против baseline, записанного базовой сборкой;
+  • damage_amount == calculate_damage.amount на 300 случайных наборах шагов и случаях F8;
+  • эталонная арифметика правил («Монстр» 31 → 46, тыл ×2 в группе, «каменная кожа»,
+    ярость 1.0/2.0, крит ожидаемый/бросок, «ЗАРЯД», «ВЕРЗИЛА», «ФОКУС/ВЕЕР», ловушки,
+    фланг, лечение);
+  • кэш: тот же объект при той же подписи; смена любого поля из наряда меняет подпись;
+    _clear_combat_forecast кэш сохраняет, _clear_interaction_forecast очищает; пересчёт
+    0.41–0.55 мс → 0.02 мс из кэша;
+  • F9 parity «прогноз/факт»: 8 обычных досок (разные зоны, лечение, водяной щит, группа
+    мультизащиты, разъярённый враг) — 72 PASS / 0 FAIL / 3 SKIP; казино-модификаторы
+    (dmg_cut, counter_mult, щит, heal_bonus/gift, flank_power) — 30 PASS / 0 FAIL; то же
+    без снятия меток убийства — 37 PASS / 0 FAIL / 3 SKIP. SKIP — многовариантный прогноз
+    «?» (несколько блокирующих), это не ошибка.
+  ИТОГ harness: 252 проверки, 0 провалов.
+
+ЧТО ОСТАЛОСЬ ВНЕ ПАТЧА (честно)
+  • метки убийства (v181: эффект при гибели помеченного врага, случайно) прогноз не
+    моделирует — их нет в наряде; в моих прогонах расхождений по ним не было;
+  • «ФОКУС/ВЕЕР» в прогнозе — детерминированная модель порядка ударов по слотам; если
+    карта входит в группу мультизащиты с разным числом ударов у врагов, порядок первых
+    контратак в бою может отличаться от модели;
+  • сплэш/вампиризм перков после контратаки (_casino_after_player_attack) прогноз не
+    моделирует — не входят в наряд;
+  • при перке «щит» Godot печатает ошибку «Can't add child … ShieldGleamOverlay» (Card.gd) —
+    она есть и в базовой сборке без патча, к патчу не относится.

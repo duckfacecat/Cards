@@ -1,0 +1,467 @@
+PATCH-БЛОКИ · v188 · Scripts/Card.gd
+База: ваш текущий Card.gd (ваша версия с v185/v186 — ничего из неё не потеряно).
+Отступы — ТАБЫ. Границы функции: от строки `func ...` по последнюю строку тела.
+Не менялся: _build_progress_ui (C2 уже сделан в вашей v186 — общий материал звёзд).
+Код блока — строки между линией из дефисов и строкей «КОНЕЦ БЛОКА»; пустые строки внутри кода важны.
+
+===============================================================================
+БЛОК 1. ВСТАВКА после строки (const preload, C1)
+ПОСЛЕ строки:
+    const UiStyleScript := preload("res://Scripts/UiStyle.gd")
+добавить строку:
+-------------------------------------------------------------------------------
+const DragVisualScript := preload("res://Scripts/DragVisual.gd")   # v188: скрипт-обёртка перетаскивания — preload вместо load на каждый драг
+КОНЕЦ БЛОКА
+
+===============================================================================
+БЛОК 2. ВСТАВКА после строки (статические кэши звуков, C4/C5)
+ПОСЛЕ строки:
+    static var _texture_path_cache: Dictionary = {}
+добавить строки:
+-------------------------------------------------------------------------------
+# v188: варианты звука карты (по базовому пути) и длина звука (по пути) — статические
+# кэши: на каждый play_card_sfx/запрос длины заново шли ResourceLoader.exists ×10 и load.
+static var _sfx_variants_cache: Dictionary = {}
+static var _sfx_length_cache: Dictionary = {}
+КОНЕЦ БЛОКА
+
+===============================================================================
+БЛОК 3. Функция _cached_texture — заменить ЦЕЛИКОМ и СРАЗУ ПОСЛЕ НЕЁ вставить новую _trim_texture_cache (C6)
+От строки `static func _cached_texture(path: String) -> Texture2D:` по строку `return loaded` включительно — заменить первым куском; второй кусок (новая функция с комментарием) вставить сразу после, перед комментарием `# v186: шейдер звёзд…`.
+-------------------------------------------------------------------------------
+static func _cached_texture(path: String) -> Texture2D:
+	var clean := path.strip_edges()
+	if clean.is_empty():
+		return null
+	if _texture_cache.has(clean):
+		return _texture_cache[clean]
+	var loaded := load(clean) as Texture2D
+	if loaded != null:
+		_texture_cache[clean] = loaded
+		_trim_texture_cache(_texture_cache)   # v188
+	return loaded
+
+# v188: обрезка статических кэшей текстур до 400 записей: Dictionary хранит порядок
+# вставки, первыми уходят самые старые. Вызывается после каждого присваивания в кэш.
+static func _trim_texture_cache(cache: Dictionary) -> void:
+	while cache.size() > 400:
+		cache.erase(cache.keys()[0])
+КОНЕЦ БЛОКА
+
+===============================================================================
+БЛОК 4. Внутренний класс MetallicGleamOverlay — заменить ЦЕЛИКОМ (C3)
+От строки `class MetallicGleamOverlay extends Control:` по строку `((child as ColorRect).material as ShaderMaterial).set_shader_parameter("gleam_color", color_value)` включительно. Текст шейдера в константе скопирован посимвольно.
+-------------------------------------------------------------------------------
+class MetallicGleamOverlay extends Control:
+	# v188: код шейдера блика — константа (текст скопирован посимвольно), сам Shader
+	# компилируется ОДИН раз на процесс (_gleam_shader); раньше Shader.new() был в _ready КАЖДОГО оверлея.
+	const GLEAM_SHADER_CODE := """
+shader_type canvas_item;
+render_mode unshaded;
+uniform vec4 gleam_color : source_color = vec4(1.0, 0.92, 0.65, 1.0);
+uniform float gleam_strength : hint_range(0.0, 1.0) = 0.24;
+uniform float gleam_speed : hint_range(0.0, 0.5) = 0.045;
+void fragment() {
+	vec2 uv = UV;
+	float diagonal = uv.x * 0.82 + uv.y * 0.55;
+	float band = fract(diagonal - TIME * gleam_speed);
+	float sweep = smoothstep(0.0, 0.012, band) * (1.0 - smoothstep(0.055, 0.10, band));
+	float edge = smoothstep(0.0, 0.08, uv.x) * (1.0 - smoothstep(0.92, 1.0, uv.x))
+		* smoothstep(0.0, 0.06, uv.y) * (1.0 - smoothstep(0.94, 1.0, uv.y));
+	vec2 sparkle_cell = floor(uv * 90.0 + TIME * 2.0);
+	float sparkle = step(0.9985, fract(sin(sparkle_cell.x * 12.9898 + sparkle_cell.y * 78.233) * 43758.5453));
+	float alpha = gleam_strength * (sweep * edge + sparkle * 0.8);
+	COLOR = vec4(gleam_color.rgb, clamp(alpha, 0.0, 0.85));
+}
+"""
+	static var _gleam_shader: Shader = null
+
+	static func _shared_gleam_shader() -> Shader:
+		if _gleam_shader == null:
+			_gleam_shader = Shader.new()
+			_gleam_shader.code = GLEAM_SHADER_CODE
+		return _gleam_shader
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		clip_contents = false
+		var surface := ColorRect.new()
+		surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		surface.color = Color(1.0, 1.0, 1.0, 0.0)
+		var gleam_material := ShaderMaterial.new()
+		gleam_material.shader = _shared_gleam_shader()   # v188
+		surface.material = gleam_material
+		add_child(surface)
+		add_child(surface)
+
+	func set_metal_color(color_value: Color) -> void:
+		for child in get_children():
+			if child is ColorRect and (child as ColorRect).material is ShaderMaterial:
+				((child as ColorRect).material as ShaderMaterial).set_shader_parameter("gleam_color", color_value)
+КОНЕЦ БЛОКА
+
+===============================================================================
+БЛОК 5. Функция _get_card_flag_texture — заменить ЦЕЛИКОМ (C6)
+От строки `func _get_card_flag_texture(flag_value: String) -> Texture2D:` по строку `return _card_flag_texture_cache.get(flag_key) as Texture2D` включительно.
+-------------------------------------------------------------------------------
+func _get_card_flag_texture(flag_value: String) -> Texture2D:
+	var normalized_value := flag_value.strip_edges()
+	if normalized_value.is_empty():
+		return null
+	var normalized_key := normalized_value.to_lower()
+	var flag_key := str(CARD_FLAG_EMOJI_TO_CODE.get(normalized_value, CARD_FLAG_EMOJI_TO_CODE.get(normalized_key, normalized_key)))
+	if not CARD_FLAG_TEXTURE_PATHS.has(flag_key):
+		for legacy_value in CARD_FLAG_EMOJI_TO_CODE.keys():
+			var legacy_text := str(legacy_value).to_lower()
+			if not legacy_text.is_empty() and normalized_key.contains(legacy_text):
+				flag_key = str(CARD_FLAG_EMOJI_TO_CODE[legacy_value])
+				break
+	if not CARD_FLAG_TEXTURE_PATHS.has(flag_key):
+		return null
+	if not _card_flag_texture_cache.has(flag_key):
+		var flag_path := str(CARD_FLAG_TEXTURE_PATHS[flag_key])
+		var loaded_flag: Texture2D = null
+		if ResourceLoader.exists(flag_path):
+			loaded_flag = _cached_texture(flag_path)
+		if not is_instance_valid(loaded_flag):
+			var png_path := "res://assets/Flags/%s.png" % flag_key
+			if ResourceLoader.exists(png_path):
+				loaded_flag = _cached_texture(png_path)
+		_card_flag_texture_cache[flag_key] = loaded_flag
+		_trim_texture_cache(_card_flag_texture_cache)   # v188
+	return _card_flag_texture_cache.get(flag_key) as Texture2D
+КОНЕЦ БЛОКА
+
+===============================================================================
+БЛОК 6. Функция flush_pending_covers — заменить ЦЕЛИКОМ (C6)
+От строки `static func flush_pending_covers(max_fallback_decodes: int = 2) -> int:` по строку `return _pending_cover_cards.size()` включительно.
+-------------------------------------------------------------------------------
+static func flush_pending_covers(max_fallback_decodes: int = 2) -> int:
+	if _pending_cover_cards.is_empty():
+		return 0
+	var fallback_left := max_fallback_decodes
+	for id_value in _pending_cover_cards.keys():
+		var entry: Dictionary = _pending_cover_cards[id_value]
+		var card_value: Variant = entry.get("card")
+		if not (card_value is Card) or not is_instance_valid(card_value):
+			_pending_cover_cards.erase(id_value)
+			continue
+		var card := card_value as Card
+		var warm: Texture2D = CardDatabase.get_warmup_cover_texture(str(entry["normalized"]), str(entry["resolved"]), int(entry["mtime"]))
+		if warm != null:
+			_texture_path_cache[str(entry["key"])] = warm
+			_trim_texture_cache(_texture_path_cache)   # v188
+			_pending_cover_cards.erase(id_value)
+			card._update_card_art()
+			continue
+		if Time.get_ticks_msec() - int(entry["ticks"]) > 3000 and fallback_left > 0:
+			fallback_left -= 1
+			_pending_cover_cards.erase(id_value)
+			card.defer_cover_decode = false
+			card._update_card_art()
+			card.defer_cover_decode = true
+	return _pending_cover_cards.size()
+КОНЕЦ БЛОКА
+
+===============================================================================
+БЛОК 7. Функция _load_texture_from_path — заменить ЦЕЛИКОМ (C6, два места)
+От строки `func _load_texture_from_path(path: String) -> Texture2D:` по строку `return null` включительно (последняя строка функции).
+-------------------------------------------------------------------------------
+func _load_texture_from_path(path: String) -> Texture2D:
+	var normalized_path := path.strip_edges()
+	if normalized_path.is_empty():
+		return null
+	if _unavailable_texture_path_cache.has(normalized_path):
+		return null
+	var resolved_path := normalized_path
+	if normalized_path.begins_with("gamedata://"):
+		resolved_path = Global.get_game_data_path(normalized_path.trim_prefix("gamedata://"))
+	elif normalized_path.begins_with("user://"):
+		var relative_user_path := normalized_path.trim_prefix("user://")
+		var migrated_path := Global.get_game_data_path(relative_user_path)
+		if FileAccess.file_exists(migrated_path):
+			resolved_path = migrated_path
+		else:
+			resolved_path = ProjectSettings.globalize_path(normalized_path)
+	elif normalized_path.begins_with("res://"):
+		if FileAccess.file_exists(normalized_path):
+			resolved_path = normalized_path
+		else:
+			var relocated_asset_path := Global.get_game_data_path(normalized_path.trim_prefix("res://"))
+			if FileAccess.file_exists(relocated_asset_path):
+				resolved_path = relocated_asset_path
+			else:
+				_unavailable_texture_path_cache[normalized_path] = true
+				return null
+	elif normalized_path.begins_with("uid://"):
+		if ResourceLoader.exists(normalized_path):
+			var loaded_uid_resource: Resource = ResourceLoader.load(normalized_path)
+			var uid_texture := loaded_uid_resource as Texture2D
+			if is_instance_valid(uid_texture):
+				return uid_texture
+		_unavailable_texture_path_cache[normalized_path] = true
+		return null
+	elif not normalized_path.is_absolute_path():
+		var relative_res_path := "res://" + normalized_path.trim_prefix("/")
+		if FileAccess.file_exists(relative_res_path):
+			resolved_path = relative_res_path
+		else:
+			var relative_data_path := Global.get_game_data_path(normalized_path.trim_prefix("/"))
+			if FileAccess.file_exists(relative_data_path):
+				resolved_path = relative_data_path
+			else:
+				_unavailable_texture_path_cache[normalized_path] = true
+				return null
+	# v186: mtime через кэш CardDatabase (TTL 3 с) — минус stat на каждый запрос.
+	var resolved_mtime := CardDatabase.cached_cover_mtime(resolved_path)
+	var cache_key := resolved_path + "|" + str(resolved_mtime)
+	if _texture_path_cache.has(cache_key):
+		var cached_texture: Texture2D = _texture_path_cache[cache_key]
+		if is_instance_valid(cached_texture):
+			return cached_texture
+	var shared_texture := CardDatabase.get_warmup_cover_texture(normalized_path, resolved_path, resolved_mtime)
+	if shared_texture != null:
+		_texture_path_cache[cache_key] = shared_texture
+		_trim_texture_cache(_texture_path_cache)   # v188
+		return shared_texture
+	if resolved_mtime <= 0 and not FileAccess.file_exists(resolved_path):
+		_unavailable_texture_path_cache[normalized_path] = true
+		return null
+	# Отложенная загрузка: не расшифровываем PNG в кадре создания плитки.
+	if defer_cover_decode:
+		if not _cover_pending_registered:
+			_cover_pending_registered = true
+			_register_pending_cover(cache_key, normalized_path, resolved_path, resolved_mtime)
+		return null
+	var file := FileAccess.open(resolved_path, FileAccess.READ)
+	if file == null:
+		_unavailable_texture_path_cache[normalized_path] = true
+		return null
+	var file_length := file.get_length()
+	if file_length <= 0:
+		file.close()
+		_unavailable_texture_path_cache[normalized_path] = true
+		return null
+	var image_bytes: PackedByteArray = file.get_buffer(file_length)
+	file.close()
+	if image_bytes.is_empty():
+		_unavailable_texture_path_cache[normalized_path] = true
+		return null
+	var image := Image.new()
+	var image_error: Error = ERR_UNAVAILABLE
+	match resolved_path.get_extension().to_lower():
+		"png":
+			image_error = image.load_png_from_buffer(image_bytes)
+		"jpg", "jpeg":
+			image_error = image.load_jpg_from_buffer(image_bytes)
+		"webp":
+			image_error = image.load_webp_from_buffer(image_bytes)
+		"svg":
+			image_error = image.load_svg_from_buffer(image_bytes)
+		_:
+			image_error = ERR_UNAVAILABLE
+	if image_error == OK:
+		if image.get_width() > 512 or image.get_height() > 768:
+			image.generate_mipmaps()
+		var created_texture := ImageTexture.create_from_image(image)
+		_texture_path_cache[cache_key] = created_texture
+		_trim_texture_cache(_texture_path_cache)   # v188
+		CardDatabase.store_cover_texture_shared(normalized_path, resolved_path, resolved_mtime, created_texture)
+		return created_texture
+	_unavailable_texture_path_cache[normalized_path] = true
+	return null
+КОНЕЦ БЛОКА
+
+===============================================================================
+БЛОК 8. Функция get_card_sfx_variants — заменить ЦЕЛИКОМ (C4)
+От строки `func get_card_sfx_variants(base_path: String) -> Array:` по строку `return paths` включительно.
+-------------------------------------------------------------------------------
+func get_card_sfx_variants(base_path: String) -> Array:
+	# v188: статический кэш по базовому пути — на каждый play_card_sfx заново шли ResourceLoader.exists ×10.
+	# Пустой результат (пути нет) не кэшируется. Новые файлы вариантов «_1»–«_9» подхватятся после перезапуска.
+	if _sfx_variants_cache.has(base_path):
+		var cached_variants: Array = _sfx_variants_cache[base_path]
+		return cached_variants
+	var paths: Array = []
+	if base_path == "" or not ResourceLoader.exists(base_path):
+		return paths
+	paths.append(base_path)
+	var base = base_path.get_basename()
+	var ext = base_path.get_extension()
+	for i in range(1, 10):
+		var v = base + "_" + str(i) + "." + ext
+		if ResourceLoader.exists(v):
+			paths.append(v)
+	_sfx_variants_cache[base_path] = paths
+	return paths
+КОНЕЦ БЛОКА
+
+===============================================================================
+БЛОК 9. Функция get_card_sfx_length — заменить ЦЕЛИКОМ (C5)
+От строки `func get_card_sfx_length(event: String, fallback_key: String = "") -> float:` по строку `return 0.2` включительно.
+-------------------------------------------------------------------------------
+func get_card_sfx_length(event: String, fallback_key: String = "") -> float:
+	var base_path = ""
+	match event:
+		"attack":
+			base_path = data.custom_attack_sound
+		"hit":
+			base_path = data.custom_hit_sound
+		"death":
+			base_path = data.custom_death_sound
+		"play":
+			base_path = data.custom_play_sound
+		"select":
+			base_path = data.custom_select_sound
+	if base_path != "" and ResourceLoader.exists(base_path):
+		# v188: длина звука кэшируется по пути (load + get_length шли на каждый запрос анимации атаки).
+		if _sfx_length_cache.has(base_path):
+			return float(_sfx_length_cache[base_path])
+		var stream = load(base_path)
+		if stream:
+			var stream_length: float = stream.get_length()
+			_sfx_length_cache[base_path] = stream_length
+			return stream_length
+	elif fallback_key != "":
+		return AudioManager.get_sfx_length(fallback_key)
+	return 0.2
+КОНЕЦ БЛОКА
+
+===============================================================================
+БЛОК 10. Функция _get_drag_data — заменить ЦЕЛИКОМ (C1)
+От строки `func _get_drag_data(_at_position: Vector2) -> Variant:` по последнюю строку её тела.
+-------------------------------------------------------------------------------
+func _get_drag_data(_at_position: Vector2) -> Variant:
+	if has_meta("no_drag"):
+		return null
+	if has_meta("battle_inline_defense_select"):
+		return null
+	if is_dragging:
+		return null
+	if data.defense > 0:
+		return null
+	if not is_on_board and not can_drag:
+		return null
+	was_dragged = true
+	if _tween and _tween.is_valid():
+		_tween.kill()
+	if hand_tween and hand_tween.is_valid():
+		hand_tween.kill()
+	is_dragging = true
+	scale = Vector2.ONE
+	z_index = 4096
+	drag_started.emit(self)
+	modulate.a = 0.0
+	var source_zone := ""
+	if is_on_board and data.defense == 0:
+		source_zone = _get_def_zone_at(_at_position)
+	var is_heal_drag := source_zone != ""
+	var wrapper := Control.new()
+	wrapper.set_script(DragVisualScript)   # v188: preload-константа вместо load на каждый драг
+	var preview_scale := 1.1
+	var preview_card_size := CARD_SIZE * preview_scale
+	wrapper.custom_minimum_size = preview_card_size
+	wrapper.size = preview_card_size
+	wrapper.clip_contents = false
+	wrapper.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var preview := duplicate() as Card
+	if not is_instance_valid(preview):
+		is_dragging = false
+		modulate.a = _summon_tint_alpha()
+		return null
+	if data != null:
+		preview.data = data.duplicate(true) as CardData
+	else:
+		preview.data = null
+	preview.source_data = source_data
+	preview.progress_level = progress_level
+	preview.received_play_experience = received_play_experience
+	preview.is_enemy_card = is_enemy_card
+	preview.display_price = display_price
+	preview.price_element_enabled = price_element_enabled
+	preview.cost_element_enabled = cost_element_enabled
+	preview.enable_tooltips = enable_tooltips
+	preview.is_on_board = is_on_board
+	preview.played_turn = played_turn
+	preview.current_attack = current_attack
+	preview.current_defense = current_defense
+	preview.current_front = current_front
+	preview.current_top = current_top
+	preview.current_back = current_back
+	preview.connections = connections.duplicate(true)
+	preview.auto_locked = auto_locked.duplicate(true)
+	preview.is_dirty_top = is_dirty_top
+	preview.is_dirty_front = is_dirty_front
+	preview.is_dirty_back = is_dirty_back
+	preview.is_water_shield_front = is_water_shield_front
+	preview.is_water_shield_back = is_water_shield_back
+	preview.price_panel_background_enabled = price_panel_background_enabled
+	preview.is_overhealed = is_overhealed
+	preview.is_healing_top_locked = is_healing_top_locked
+	preview.is_enraged = is_enraged
+	preview.stun_turns = stun_turns
+	preview.stun_cooldown = stun_cooldown
+	preview.stunned_enemies = stunned_enemies.duplicate()
+	preview.grudge_stunner = grudge_stunner
+	preview.is_dead_visual = is_dead_visual
+	preview.active_team_id = active_team_id
+	preview.active_team_bonus_values = active_team_bonus_values.duplicate(true)
+	preview.collection_battle_mods = collection_battle_mods.duplicate(true)
+	preview.collection_mods_neutral = collection_mods_neutral
+	preview.team_override_images = team_override_images.duplicate(true)
+	if not run_class_visual_key.is_empty():
+		preview.set_class_visual(run_class_visual_key, run_class_visual_level)
+	preview.card_background = preview.get_node_or_null("CardBackground") as Panel
+	preview.art_texture_rect = preview.get_node_or_null("CardArtworkMask/CardArtwork") as TextureRect
+	preview.title_label = preview.get_node_or_null("CardTitle") as Label
+	preview.desc_label = preview.get_node_or_null("CardDescription") as Label
+	preview.desc_secondary_label = preview.get_node_or_null("CardDescriptionSecondary") as Label
+	preview.flag_label = preview.get_node_or_null("CardFlag") as TextureRect
+	preview.atk_label = preview.get_node_or_null("CardAttack") as Label
+	preview.cost_label = preview.get_node_or_null("CardCost") as Label
+	preview.def_top_lbl = preview.get_node_or_null("CardDefenseTop") as Label
+	preview.def_front_lbl = preview.get_node_or_null("CardDefenseFront") as Label
+	preview.def_back_lbl = preview.get_node_or_null("CardDefenseBack") as Label
+	preview.def_hp_lbl = preview.get_node_or_null("CardHP") as Label
+	preview.price_label = preview.get_node_or_null("CardPrice") as Label
+	preview.active_defense_label = preview.get_node_or_null("CardActiveDefense") as Label
+	preview.effects_background = preview.get_node_or_null("CardEffectsPriceSlot") as Panel
+	preview.effects_row = preview.get_node_or_null("CardStatusEffects") as HBoxContainer
+	preview.target_icon = preview.get_node_or_null("CardStatusEffects/CardTargetIcon") as TextureRect
+	preview.stun_icon = preview.get_node_or_null("CardStatusEffects/CardStunIcon") as TextureRect
+	preview.rage_icon = preview.get_node_or_null("CardStatusEffects/CardRageIcon") as TextureRect
+	preview.chain_icon = preview.get_node_or_null("CardStatusEffects/CardChainIcon") as TextureRect
+	preview.traits_box = preview.get_node_or_null("CardTraits") as VBoxContainer
+	preview.xp_bar = preview.get_node_or_null("CardXPBar") as Control
+	preview.xp_bar_fill = preview.get_node_or_null("CardXPBar/CardXPFill") as ColorRect
+	preview._gloss = null
+	for preview_child in preview.get_children():
+		if preview_child is StatBadgeShapeOverlay:
+			preview_child.shape = ""
+	preview.call_deferred("_update_card_art")
+	preview.is_drag_preview_visual = true
+	preview._active_drag_preview = null
+	preview.battle_forecast_active = false
+	preview.battle_forecast_values.clear()
+	preview.battle_forecast_dirty_zones.clear()
+	preview._forecast_signature = ""
+	preview.is_forecast_dead_visual = false
+	preview.drag_preview_connected_zone = ""
+	if preview.has_meta("battle_heal_target_zones"):
+		preview.remove_meta("battle_heal_target_zones")
+	preview._target_hover_zone = ""
+	preview._drag_highlight_zones.clear()
+	preview.call_deferred("_apply_battle_forecast_visuals")
+	preview.modulate = Color(1, 1, 1, 0.52)
+	_active_drag_preview = preview
+	preview.scale = Vector2.ONE * preview_scale
+	preview.pivot_offset = _at_position
+	preview.position = -_at_position
+	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrapper.visual_node = preview
+	wrapper.add_child(preview)
+	set_drag_preview(wrapper)
+	return {"card": self, "is_heal": is_heal_drag, "source_zone": source_zone, "grab_offset": _at_position}
+КОНЕЦ БЛОКА

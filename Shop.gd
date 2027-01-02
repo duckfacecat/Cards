@@ -70,6 +70,7 @@ var _shop_scroll: ScrollContainer = null
 var _scroll_top_button: Button = null
 
 const UiStyle := preload("res://Scripts/UiStyle.gd")
+const CardCatalogGridScript := preload("res://Scripts/CardCatalogGrid.gd")   # v193: сетка карт с ленивой сборкой
 
 # Цены паков в B-баксах.
 # v133: цены паков пересмотрены (карты дорожают по качеству — паки чуть дешевле).
@@ -1362,40 +1363,59 @@ func _populate() -> void:
 				var generation := _generation
 				_cards = CardDatabase.get_player_cards(true)
 				if not is_inside_tree() or generation != _generation:
-								return
+					return
 				_singles_grids.clear()
 				for child in _sections_box.get_children():
-								child.queue_free()
+					child.queue_free()
 				# v32: секция расходных модификаторов — первой в каталоге.
 				var added_cards := 0
+				# v193: ленивая сборка каталога (Scripts/CardCatalogGrid.gd): за один кадр — заглушки
+				# ФИНАЛЬНОГО размера плитки (карта 200x280 + строка покупки), настоящие плитки
+				# (_make_card_tile) — по бюджету кадра; при пересборке плитки с той же сигнатурой
+				# контента не пересоздаются.
+				var build_stub := func(data: CardData) -> Control:
+					var stub := VBoxContainer.new()
+					stub.custom_minimum_size = Vector2(216, 316)
+					stub.add_theme_constant_override("separation", 6)
+					stub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					stub.add_child(CardCatalogGridScript.make_stub(Vector2(200, 280), LocX.t(str(data.title)), 13, true))
+					# Место строки покупки (высота 34px, как в _make_buy_row).
+					var row_stub := Control.new()
+					row_stub.custom_minimum_size = Vector2(0, 34)
+					row_stub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+					stub.add_child(row_stub)
+					return stub
+				var build_tile := func(data: CardData) -> Control:
+					return _make_card_tile(data)
+				var tile_signature := func(data: CardData) -> String:
+					return "%s|%d|%d" % [data.get_progress_key(), maxi(0, data.price), Global.get_owned_card_count(data)]
 				# Каталог сгруппирован по редкости: каждая группа — своя секция в рамке
 				# цвета редкости, со своей сеткой карт.
 				for rarity in range(3):
-								var group_cards: Array[CardData] = []
-								for data in _cards:
-												if data == null or data.is_team_special or data.defense > 0:
-																continue
-												if clampi(data.rarity, 0, 2) == rarity:
-																group_cards.append(data)
-								if group_cards.is_empty():
-												continue
-								var section := _make_rarity_section(rarity)
-								_sections_box.add_child(section)
-								var grid: HFlowContainer = section.get_meta("grid")
-								_singles_grids.append(grid)
-								# v151: заголовки групп убраны — секции различаются цветной полосой
-								# слева (как в референсе).
-								for data in group_cards:
-												added_cards += 1
-												grid.add_child(_make_card_tile(data))
-												# v68: сборка ОДНИМ КАДРОМ (как в пикере миссии) — порции «по 3
-										# карты» растягивали открытие магазина на десятки кадров.
+					var group_cards: Array[CardData] = []
+					for data in _cards:
+						if data == null or data.is_team_special or data.defense > 0:
+							continue
+						if clampi(data.rarity, 0, 2) == rarity:
+							group_cards.append(data)
+					if group_cards.is_empty():
+						continue
+					var section := _make_rarity_section(rarity)
+					_sections_box.add_child(section)
+					var grid: HFlowContainer = section.get_meta("grid")
+					_singles_grids.append(grid)
+					# v151: заголовки групп убраны — секции различаются цветной полосой
+					# слева (как в референсе).
+					added_cards += group_cards.size()
+					CardCatalogGridScript.populate(grid, group_cards, build_stub, build_tile, tile_signature)
+					# v68: сборка ОДНИМ КАДРОМ (как в пикере миссии) — порции «по 3
+					# карты» растягивали открытие магазина на десятки кадров.
 				if added_cards == 0:
-								var empty_label := Label.new()
-								empty_label.text = LocX.t("no_cards_available_for_direct_purchase_yet")
-								empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-								empty_label.custom_minimum_size = Vector2(500, 60)
-								_sections_box.add_child(empty_label)
+					var empty_label := Label.new()
+					empty_label.text = LocX.t("no_cards_available_for_direct_purchase_yet")
+					empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					empty_label.custom_minimum_size = Vector2(500, 60)
+					_sections_box.add_child(empty_label)
 				_refresh_shop_state()
 				# v37: каталог и все его кнопки создаются ПОСЛЕ первого ThemeManager.apply
 				# (в _ready), поэтому в светлой теме они оставались тёмными. Повторное

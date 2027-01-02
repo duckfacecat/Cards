@@ -147,6 +147,10 @@ class RunChipGlyph extends Control:
 		draw_circle(c, r * 0.55, Color(0.89, 0.88, 0.85))
 
 
+# v187: СПОСОБНОСТИ ПЕРЕНОСОМ. Кнопка-«переносилка» (как щит с v29) теперь ОБЩАЯ
+# для щита, СТАНА, ОЧИСТКИ и ШЛЕПКА: класс хранит тип переноса (drop type), картинку
+# «призрака» у курсора и метод боя, которым спрашивает, можно ли применять сейчас.
+# Клик по кнопке по-прежнему включает режим выбора цели; перенос — сразу на карту.
 class WaterShieldAbilityButton extends Button:
 				var battle_controller: Node = null
 				var drag_was_started := false
@@ -154,12 +158,17 @@ class WaterShieldAbilityButton extends Button:
 				# с большим номером слоя, поэтому ВСЕГДА рисуется ПОВЕРХ карт боя.
 				var _drag_layer: CanvasLayer = null
 				var _drag_ghost: Control = null
+				# v187: тип переноса («water_shield» / «stun» / «cleanse» / «slap»), картинка
+				# «призрака» и метод боя, разрешающий перенос (не хватает энергии — не тащится).
+				var drag_type: String = "water_shield"
+				var ghost_texture: Texture2D = null
+				var can_use_method: String = "_can_use_water_shield"
 
 				func _get_drag_data(_at_position: Vector2) -> Variant:
-						if not is_instance_valid(battle_controller) or not battle_controller.has_method("_can_use_water_shield"):
-							return null
-						if not bool(battle_controller.call("_can_use_water_shield")):
-							return null
+						if not is_instance_valid(battle_controller) or not battle_controller.has_method(can_use_method):
+								return null
+						if not bool(battle_controller.call(can_use_method)):
+								return null
 						drag_was_started = true
 						_drag_layer = CanvasLayer.new()
 						_drag_layer.layer = 500
@@ -173,7 +182,7 @@ class WaterShieldAbilityButton extends Button:
 						_drag_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
 						# v32: тащим ТОЛЬКО картинку щита — без круглой подложки.
 						var ghost_icon := TextureRect.new()
-						ghost_icon.texture = SHIELD_ICON
+						ghost_icon.texture = ghost_texture if ghost_texture != null else SHIELD_ICON
 						ghost_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 						ghost_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 						ghost_icon.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -182,20 +191,20 @@ class WaterShieldAbilityButton extends Button:
 						_drag_ghost.add_child(ghost_icon)
 						ghost_root.add_child(_drag_ghost)
 						add_child(_drag_layer)
-						return {"type": "water_shield"}
+						return {"type": drag_type}
 
 				func _process(_delta: float) -> void:
 						# v29: «призрак» следует за курсором, пока щит переносится.
 						if drag_was_started and is_instance_valid(_drag_ghost):
-							_drag_ghost.global_position = get_global_mouse_position() - _drag_ghost.size * 0.5
+								_drag_ghost.global_position = get_global_mouse_position() - _drag_ghost.size * 0.5
 
 				func _notification(what: int) -> void:
 						if what == NOTIFICATION_DRAG_END:
-							drag_was_started = false
-							if is_instance_valid(_drag_layer):
-								_drag_layer.queue_free()
-							_drag_layer = null
-							_drag_ghost = null
+								drag_was_started = false
+								if is_instance_valid(_drag_layer):
+										_drag_layer.queue_free()
+								_drag_layer = null
+								_drag_ghost = null
 
 var player_deck: Array[CardData] = []
 var enemy_deck: Array[CardData] = []
@@ -912,9 +921,13 @@ func _casino_status_lists(card: Card) -> Array:
 		return [buffs, debuffs]
 	# v181: «+N» к атаке от метки убийства виден на карте в ЛЮБОМ бою.
 	var kill_attack_text := _kill_bonus_attack_text(card)
+	# v187: «+N к защитам» от шлепка — значок баффа (вне забега; см. _slap_defense_text).
+	var slap_defense_text := _slap_defense_text(card)
 	if not Global.casino_battle_active:
 		if not kill_attack_text.is_empty():
 			buffs.append(kill_attack_text)
+		if not slap_defense_text.is_empty():
+			buffs.append(slap_defense_text)
 		return [buffs, debuffs]
 	var modifiers: Dictionary = _casino_modifiers()
 	var source_data: CardData = card.source_data if card.source_data != null else card.data
@@ -2930,6 +2943,7 @@ func _build_battle_journal() -> void:
 				_apply_metallic_button_style(clear_button)
 				clear_button.pressed.connect(func():
 						_battle_journal_entries.clear()
+						_journal_content_count = 0   # v187
 						if is_instance_valid(battle_journal_text):
 							battle_journal_text.clear()
 				)
@@ -2965,7 +2979,7 @@ func _build_battle_journal() -> void:
 				battle_journal_text.add_theme_stylebox_override("normal", journal_text_style)
 				journal_layout.add_child(battle_journal_text)
 
-func _append_battle_journal_entry(entry: String, kind: String = "info") -> void:
+func _append_battle_journal_entry(entry: String, kind: String = "info", cards: Array = []) -> void:
 				# v20c: записи журнала раскрашиваются по типу события:
 				# damage_out — наша атака (тёплый янтарный), damage_in — урон по нашим
 				# картам (красный), round — разделитель раундов (золото), info — обычный.
@@ -2973,9 +2987,53 @@ func _append_battle_journal_entry(entry: String, kind: String = "info") -> void:
 						return
 				_battle_journal_entries.append(entry)
 				if is_instance_valid(battle_journal_text):
-						if not battle_journal_text.text.is_empty():
+						if _journal_content_count > 0:
 							battle_journal_text.append_text("\n\n")
+						# v187: миниатюры карт-участниц перед текстом записи.
+						var thumbs: Array[Texture2D] = []
+						for card_value in cards:
+							var thumb := _journal_thumbnail_for(card_value as Card)
+							if thumb != null and not thumbs.has(thumb):
+								thumbs.append(thumb)
+						for thumb in thumbs:
+							battle_journal_text.add_image(thumb, thumb.get_width(), thumb.get_height())
+						if not thumbs.is_empty():
+							battle_journal_text.append_text(" ")
 						battle_journal_text.append_text("[color=#%s]%s[/color]" % [_journal_entry_color_hex(kind), _escape_journal_bbcode(entry)])
+						_journal_content_count += 1
+
+# v187: МИНИАТЮРЫ В ЖУРНАЛЕ БОЯ — у записи события (удар, смерть, бафф/дебафф)
+# перед текстом идут миниатюры карт-участниц (та же обложка, что на карте в бою,
+# включая обложку смерти у погибшей). Миниатюра печётся один раз на текстуру
+# и кэшируется; у карты без обложки — заглушка коллекции.
+const JOURNAL_THUMB_HEIGHT := 44
+var _journal_thumbnail_cache: Dictionary = {}
+var _journal_content_count := 0
+
+func _journal_thumbnail_for(card: Card) -> Texture2D:
+				if not is_instance_valid(card) or card.data == null:
+						return null
+				var source: Texture2D = null
+				if is_instance_valid(card.art_texture_rect):
+						source = card.art_texture_rect.texture
+				if source == null:
+						source = CardDatabase.get_card_placeholder_texture(card.is_enemy_card)
+				if source == null:
+						return null
+				if _journal_thumbnail_cache.has(source):
+						return _journal_thumbnail_cache[source] as Texture2D
+				var image := source.get_image()
+				if image == null or image.is_empty():
+						return null
+				var thumb_width := maxi(1, roundi(float(image.get_width()) * float(JOURNAL_THUMB_HEIGHT) / float(maxi(1, image.get_height()))))
+				image.resize(thumb_width, JOURNAL_THUMB_HEIGHT, Image.INTERPOLATE_LANCZOS)
+				var thumb := ImageTexture.create_from_image(image)
+				_journal_thumbnail_cache[source] = thumb
+				return thumb
+
+func _append_battle_journal_cards(entry: String, kind: String, cards: Array) -> void:
+				# v187: запись с миниатюрами карт (см. _append_battle_journal_entry).
+				_append_battle_journal_entry(entry, kind, cards)
 
 func _journal_entry_color_hex(kind: String) -> String:
 				match kind:
@@ -3174,7 +3232,7 @@ func _record_damage_event(source: Card, target: Card, zone: String, damage_type:
 				]
 				# v20c: наши удары — янтарным, урон по нашим картам — красным.
 				var journal_kind := "damage_in" if is_instance_valid(source) and source.is_enemy_card else "damage_out"
-				_append_battle_journal_entry(entry, journal_kind)
+				_append_battle_journal_entry(entry, journal_kind, [source, target])   # v187: миниатюры
 
 func _refresh_tongue_icons() -> void:
 				var board_cards: Array[Card] = []
@@ -5154,6 +5212,7 @@ func _build_battle_command_panel() -> void:
 				panel_shield_button = WaterShieldAbilityButton.new()
 				panel_shield_button.name = "PanelWaterShieldButton"
 				panel_shield_button.battle_controller = self
+				panel_shield_button.ghost_texture = SHIELD_ICON   # v187: картинка «призрака» переноса щита
 				# v29: кнопка щита — КРУГ с крупной иконкой, БЕЗ надписи «ЩИТ».
 				panel_shield_button.custom_minimum_size = Vector2(64, 64)
 				panel_shield_button.focus_mode = Control.FOCUS_NONE
@@ -5187,7 +5246,17 @@ func _build_battle_command_panel() -> void:
 				# очистка и способность забега — правая колонка.
 				_setup_stun_ability_button(abilities_col_left)
 				_setup_cleanse_ability_button(abilities_col_right)
-				_setup_casino_ability_button(abilities_col_right)
+				# v187: ШЛЕПОК — под очисткой (щит+стан | очистка+шлепок); способность
+				# забега — ТРЕТЬЕЙ колонкой, и только когда она есть в этом бою.
+				_setup_slap_ability_button(abilities_col_right)
+				var abilities_col_casino := VBoxContainer.new()
+				abilities_col_casino.name = "BattleAbilitiesColCasino"
+				abilities_col_casino.add_theme_constant_override("separation", 12)
+				abilities_row.add_child(abilities_col_casino)
+				_setup_casino_ability_button(abilities_col_casino)
+				if abilities_col_casino.get_child_count() == 0:
+					abilities_row.remove_child(abilities_col_casino)
+					abilities_col_casino.queue_free()
 
 
 # --- v131/v168: СТАН — отдельная способность игрока (как применение щита) ---
@@ -5225,7 +5294,11 @@ func _setup_stun_ability_button(parent: Node) -> void:
 	stun_panel.add_theme_stylebox_override("panel", stun_panel_style)
 	stun_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	parent.add_child(stun_panel)
-	stun_ability_button = Button.new()
+	stun_ability_button = WaterShieldAbilityButton.new()   # v187: переносимая способность (как щит)
+	stun_ability_button.battle_controller = self
+	stun_ability_button.drag_type = "stun"
+	stun_ability_button.ghost_texture = _stun_ability_icon_texture()
+	stun_ability_button.can_use_method = "_can_use_stun"
 	stun_ability_button.name = "PanelStunAbilityButton"
 	stun_ability_button.custom_minimum_size = Vector2(64, 64)
 	stun_ability_button.focus_mode = Control.FOCUS_NONE
@@ -5326,6 +5399,8 @@ func _apply_player_stun(card: Card) -> void:
 	card.stun_turns = maxi(1, card.stun_turns)
 	card.update_stats()
 	AudioManager.play_sfx("click")
+	# v187: журнал боя — стан врага как дебафф (миниатюра).
+	_append_battle_journal_entry(LocX.t("journal_stun_s") % LocX.t(card.data.title), "damage_out", [card])
 	_cancel_stun_targeting()
 	_refresh_ui()
 	if is_instance_valid(log_lbl):
@@ -5365,7 +5440,11 @@ func _setup_cleanse_ability_button(parent: Node) -> void:
 				cleanse_panel.add_theme_stylebox_override("panel", cleanse_panel_style)
 				cleanse_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 				parent.add_child(cleanse_panel)
-				cleanse_ability_button = Button.new()
+				cleanse_ability_button = WaterShieldAbilityButton.new()   # v187: переносимая способность (как щит)
+				cleanse_ability_button.battle_controller = self
+				cleanse_ability_button.drag_type = "cleanse"
+				cleanse_ability_button.ghost_texture = _cleanse_ability_icon_texture()
+				cleanse_ability_button.can_use_method = "_can_use_cleanse"
 				cleanse_ability_button.name = "PanelCleanseAbilityButton"
 				cleanse_ability_button.custom_minimum_size = Vector2(64, 64)
 				cleanse_ability_button.focus_mode = Control.FOCUS_NONE
@@ -5446,6 +5525,8 @@ func _apply_zone_cleanse(card: Card, zone: String) -> void:
 						log_lbl.text = LocX.t("cleanse_ability_none") % _cleanse_energy_cost()
 					return
 				player_energy -= _cleanse_energy_cost()
+				# v187: журнал боя — очистка зоны (до снятия грязи — та же карта).
+				var cleanse_owner: Card = card
 				match zone:
 					"top":
 						card.is_dirty_top = false
@@ -5459,11 +5540,275 @@ func _apply_zone_cleanse(card: Card, zone: String) -> void:
 				card.gain_action_experience("clean_dirty_defense")
 				card.update_stats()
 				AudioManager.play_sfx("click")
+				# v187: журнал боя — очистка как снятый дебафф (миниатюра).
+				_append_battle_journal_entry(LocX.t("journal_cleanse_s_s") % [LocX.t(cleanse_owner.data.title), LocX.zone_name(zone)], "info", [cleanse_owner])
 				_cancel_cleanse_targeting()
 				_refresh_ui()
 				if is_instance_valid(log_lbl):
 					log_lbl.text = LocX.t("cleanse_ability_done")
 				_spawn_status_text(_card_stat_center(card, zone), LocX.t("cleanse_ability_done"), Color(0.55, 0.95, 0.6))
+
+# --- v187: ШЛЕПОК — способность игрока (как щит/стан/очистка) ----------------
+# Кнопка в доке способностей; переносится с дока на СВОЮ карту на столе
+# (клик по кнопке — режим выбора, затем клик по карте — тоже работает).
+# Цена — энергия (баланс «slap_energy_cost», по умолчанию 4), действие —
+# каждая защита карты получает прибавку («slap_defense_amount», по умолчанию 6)
+# К МАКСИМУМУ и к текущему значению — до конца боя. Смысл: энергия нужна
+# игроку, даже когда все карты уже выложены на стол. Прибавка хранится плоским
+# модификатором карты (casino_run_flat_mods) — переживает пересчёт уровня
+# карты и ограничение «перегрева» в начале хода. Значок — рисуется кодом
+# (ладонь со вспышкой), файл res://assets/CardIcons/slap_ability.png не нужен.
+const SLAP_ABILITY_ICON_PATH := "res://assets/CardIcons/slap_ability.png"
+var slap_ability_button: Button = null
+var _slap_targeting := false
+var _slap_icon_cache: Texture2D = null
+
+func _slap_energy_cost() -> int:
+	return maxi(0, roundi(_combat_value("slap_energy_cost", 4.0)))
+
+func _slap_defense_amount() -> int:
+	return maxi(1, roundi(_combat_value("slap_defense_amount", 6.0)))
+
+func _can_use_slap() -> bool:
+	return not _busy and not _battle_over and player_energy >= _slap_energy_cost()
+
+# Цель шлепка — своя карта на столе с хотя бы одной зоной защиты.
+func _can_apply_slap(card: Card) -> bool:
+	if not _can_use_slap() or not is_instance_valid(card) or not card.is_on_board or card.is_enemy_card or card.data == null:
+		return false
+	var slap_slot := card.get_parent() as Slot
+	if slap_slot == null or slap_slot.is_enemy_slot or slap_slot.current_card != card:
+		return false
+	return int(card.data.def_front) > 0 or int(card.data.def_top) > 0 or int(card.data.def_back) > 0
+
+func _setup_slap_ability_button(parent: Node) -> void:
+	_slap_targeting = false
+	if not is_instance_valid(parent):
+		return
+	var slap_panel := PanelContainer.new()
+	slap_panel.name = "BattleSlapPanel"
+	var slap_panel_style: StyleBoxFlat = UiStyle.panel_style(Color(0.05, 0.04, 0.05, 0.88), 14, UiStyle.COLOR_LINE)
+	slap_panel_style.content_margin_left = 10.0
+	slap_panel_style.content_margin_top = 10.0
+	slap_panel_style.content_margin_right = 10.0
+	slap_panel_style.content_margin_bottom = 10.0
+	slap_panel.add_theme_stylebox_override("panel", slap_panel_style)
+	slap_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	parent.add_child(slap_panel)
+	# v187: кнопка-«переносилка» (как щит): клик — режим выбора, перенос — сразу на карту.
+	slap_ability_button = WaterShieldAbilityButton.new()
+	slap_ability_button.name = "PanelSlapAbilityButton"
+	slap_ability_button.battle_controller = self
+	slap_ability_button.drag_type = "slap"
+	slap_ability_button.ghost_texture = _slap_icon_texture()
+	slap_ability_button.can_use_method = "_can_use_slap"
+	slap_ability_button.custom_minimum_size = Vector2(64, 64)
+	slap_ability_button.focus_mode = Control.FOCUS_NONE
+	slap_ability_button.text = ""
+	slap_ability_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	slap_ability_button.pressed.connect(_on_slap_ability_pressed)
+	# Иконка растянута на всю кнопку и обрезана скруглениями, розовое кольцо шейдера
+	# (как стан/очистка). Выходит за контент-поля стиля кнопки (18/9).
+	var slap_icon := TextureRect.new()
+	slap_icon.name = "PanelSlapIcon"
+	slap_icon.texture = _slap_icon_texture()
+	slap_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	slap_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	slap_icon.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	slap_icon.offset_left = -18.0
+	slap_icon.offset_top = -9.0
+	slap_icon.offset_right = 18.0
+	slap_icon.offset_bottom = 9.0
+	slap_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var slap_clip_shader := Shader.new()
+	slap_clip_shader.code = "shader_type canvas_item;\nuniform float clip_radius = 12.0;\nuniform vec2 clip_size = vec2(64.0, 64.0);\nuniform float frame_width = 3.0;\nuniform vec4 frame_color : source_color = vec4(0.96, 0.55, 0.72, 0.9);\nvoid fragment() {\n\tvec2 half_size = clip_size * 0.5;\n\tvec2 p = UV * clip_size - half_size;\n\tvec2 q = abs(p) - (half_size - vec2(clip_radius));\n\tfloat dist = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - clip_radius;\n\tif (dist > frame_width) {\n\t\tCOLOR.a = 0.0;\n\t} else if (dist > 0.0) {\n\t\tCOLOR = frame_color;\n\t}\n}"
+	var slap_clip_material := ShaderMaterial.new()
+	slap_clip_material.shader = slap_clip_shader
+	slap_clip_material.set_shader_parameter("clip_radius", 12.0)
+	slap_clip_material.set_shader_parameter("clip_size", Vector2(64.0, 64.0))
+	slap_icon.material = slap_clip_material
+	slap_ability_button.add_child(slap_icon)
+	_apply_metallic_button_style(slap_ability_button)
+	slap_panel.add_child(slap_ability_button)
+	_refresh_slap_ability_button()
+
+func _slap_icon_texture() -> Texture2D:
+	if ResourceLoader.exists(SLAP_ABILITY_ICON_PATH):
+		return load(SLAP_ABILITY_ICON_PATH) as Texture2D
+	if _slap_icon_cache == null:
+		_slap_icon_cache = _bake_slap_icon()
+	if _slap_icon_cache != null:
+		return _slap_icon_cache
+	return SHIELD_ICON
+
+# v187: Значок шлепка печётся один раз: тёмная скруглённая плитка, ладонь
+# (с 4 пальцами и большим пальцем) и вспышка удара справа вверху.
+func _bake_slap_icon() -> Texture2D:
+	var side := 96
+	var image := Image.create(side, side, false, Image.FORMAT_RGBA8)
+	var tile_radius := 0.2
+	var palm_center := Vector2(0.44, 0.62)
+	var palm_half := Vector2(0.17, 0.15)
+	var fingers := [
+		[Vector2(0.30, 0.50), Vector2(0.29, 0.30), 0.043],
+		[Vector2(0.40, 0.48), Vector2(0.40, 0.22), 0.046],
+		[Vector2(0.50, 0.48), Vector2(0.51, 0.24), 0.046],
+		[Vector2(0.59, 0.50), Vector2(0.61, 0.33), 0.042]
+	]
+	var thumb_a := Vector2(0.30, 0.66)
+	var thumb_b := Vector2(0.14, 0.52)
+	var sparks := [
+		[Vector2(0.72, 0.33), Vector2(0.80, 0.24), 0.016],
+		[Vector2(0.77, 0.43), Vector2(0.89, 0.41), 0.016],
+		[Vector2(0.67, 0.25), Vector2(0.70, 0.13), 0.016]
+	]
+	var palm_color := Color(0.99, 0.80, 0.56)
+	var palm_shade := Color(0.88, 0.62, 0.40)
+	var outline := Color(0.26, 0.11, 0.09)
+	var spark_color := Color(1.0, 0.96, 0.74)
+	var tile_color := Color(0.09, 0.09, 0.12, 0.92)
+	for py in range(side):
+		for px in range(side):
+			var p := Vector2((float(px) + 0.5) / float(side), (float(py) + 0.5) / float(side))
+			var color := Color(0.0, 0.0, 0.0, 0.0)
+			var q_tile := (p - Vector2(0.5, 0.5)).abs() - (Vector2(0.5, 0.5) - Vector2(tile_radius, tile_radius))
+			var d_tile := Vector2(maxf(q_tile.x, 0.0), maxf(q_tile.y, 0.0)).length() + minf(maxf(q_tile.x, q_tile.y), 0.0) - tile_radius
+			if d_tile < 0.0:
+				color = tile_color
+			var q_palm := (p - palm_center).abs() - (palm_half - Vector2(0.08, 0.08))
+			var d_hand := Vector2(maxf(q_palm.x, 0.0), maxf(q_palm.y, 0.0)).length() + minf(maxf(q_palm.x, q_palm.y), 0.0) - 0.08
+			for finger_value in fingers:
+				var finger: Array = finger_value
+				d_hand = minf(d_hand, _sdf_segment(p, finger[0], finger[1]) - float(finger[2]))
+			d_hand = minf(d_hand, _sdf_segment(p, thumb_a, thumb_b) - 0.045)
+			var spark_dist := 1.0
+			for spark_value in sparks:
+				var spark: Array = spark_value
+				spark_dist = minf(spark_dist, _sdf_segment(p, spark[0], spark[1]) - float(spark[2]))
+			if spark_dist < 0.0:
+				color = spark_color if spark_dist > -0.012 else outline
+			elif d_hand < 0.0:
+				if d_hand > -0.012:
+					color = outline
+				else:
+					var shade := clampf((p.y - 0.22) / 0.5, 0.0, 1.0)
+					color = palm_color.lerp(palm_shade, shade)
+			image.set_pixel(px, py, color)
+	return ImageTexture.create_from_image(image)
+
+func _sdf_segment(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / maxf(ab.dot(ab), 0.000001), 0.0, 1.0)
+	return (p - (a + ab * t)).length()
+
+func _refresh_slap_ability_button() -> void:
+	if not is_instance_valid(slap_ability_button):
+		return
+	var slap_ready := player_energy >= _slap_energy_cost()
+	slap_ability_button.modulate = Color(1, 1, 1, 1.0 if slap_ready else 0.35)
+	if slap_ready:
+		slap_ability_button.tooltip_text = LocX.t("slap_ability_tip") % [_slap_energy_cost(), _slap_defense_amount()]
+	else:
+		slap_ability_button.tooltip_text = LocX.t("slap_ability_none") % _slap_energy_cost()
+
+func _on_slap_ability_pressed() -> void:
+	if _slap_targeting:
+		_cancel_slap_targeting()
+		if is_instance_valid(log_lbl):
+			log_lbl.text = LocX.t("slap_cancel")
+		return
+	if not _can_use_slap():
+		if is_instance_valid(log_lbl):
+			log_lbl.text = LocX.t("slap_ability_none") % _slap_energy_cost()
+		return
+	_clear_zone_action()
+	_cancel_multi_def()
+	_deselect_card()
+	_slap_targeting = true
+	if is_instance_valid(log_lbl):
+		log_lbl.text = LocX.t("slap_ability_pick")
+
+func _cancel_slap_targeting() -> void:
+	_slap_targeting = false
+
+# v187: применить ШЛЕПОК: прибавка к МАКСИМУМУ и текущим защитам карты до конца боя.
+func _apply_player_slap(card: Card) -> void:
+	if not _can_apply_slap(card):
+		if is_instance_valid(log_lbl):
+			log_lbl.text = LocX.t("slap_ability_invalid") if not is_instance_valid(card) or card.is_enemy_card or not card.is_on_board else LocX.t("slap_ability_none") % _slap_energy_cost()
+		_cancel_slap_targeting()
+		return
+	var amount := _slap_defense_amount()
+	player_energy -= _slap_energy_cost()
+	card.add_battle_defense_bonus(amount)
+	card.set_meta("slap_defense", int(card.get_meta("slap_defense", 0)) + amount)
+	AudioManager.play_sfx("defense")
+	_cancel_slap_targeting()
+	_refresh_ui()
+	_update_lines_and_auras()
+	_refresh_card_status_chips(card)
+	_spawn_status_text(card.get_global_rect().get_center(), LocX.t("slap_ability_done_d") % amount, Color(1.0, 0.78, 0.45))
+	if is_instance_valid(log_lbl):
+		log_lbl.text = LocX.t("slap_ability_done_card_s") % LocX.t(card.data.title)
+	# v187: журнал боя — шлепок как бафф (миниатюра карты).
+	_append_battle_journal_entry(LocX.t("journal_slap_d_s") % [LocX.t(card.data.title), amount], "damage_out", [card])
+
+# v187: «+N к защитам» от шлепка — значок в списке бафов карты (как «+N» атаки
+# от метки убийства). В забеге не показывается (v125: постоянные прибавки к защитам
+# в забеге значками не показываются — статы видны цифрами).
+func _slap_defense_text(card: Card) -> String:
+	if not is_instance_valid(card) or card.is_enemy_card or card.data == null:
+		return ""
+	var total := int(card.get_meta("slap_defense", 0))
+	if total <= 0:
+		return ""
+	return LocX.t("slap_badge_d") % total
+
+# --- v187: СПОСОБНОСТИ ПЕРЕНОСОМ ---------------------------------------------
+# Общая точка для Card._can_drop_data/_drop_data: кнопка способности (стан,
+# очистка, шлепок — как щит с v29) переносится на карту. Годность цели решают
+# те же правила, что в режиме выбора кликом.
+func _can_apply_drag_ability(ability_type: String, card: Card, zone: String) -> bool:
+	match ability_type:
+		"stun":
+			return _can_apply_stun(card)
+		"cleanse":
+			return _can_apply_cleanse(card, zone)
+		"slap":
+			return _can_apply_slap(card)
+	return false
+
+func _apply_drag_ability(ability_type: String, card: Card, zone: String) -> void:
+	match ability_type:
+		"stun":
+			_apply_player_stun(card)
+		"cleanse":
+			_apply_zone_cleanse(card, zone)
+		"slap":
+			_apply_player_slap(card)
+
+# СТАН переносом: цель — несвязанный враг на столе (как кликом в режиме выбора).
+func _can_apply_stun(card: Card) -> bool:
+	if not _can_use_stun() or not is_instance_valid(card) or not card.is_on_board or not card.is_enemy_card:
+		return false
+	var stun_slot := card.get_parent() as Slot
+	var stun_enemy_idx := enemy_slots.find(stun_slot) if is_instance_valid(stun_slot) else -1
+	if stun_enemy_idx < 0 or enemy_slots[stun_enemy_idx].current_card != card:
+		return false
+	return _get_blockers_for(stun_enemy_idx).is_empty()
+
+# ОЧИСТКА переносом: цель — загрязнённая зона защиты любой карты на столе.
+func _can_apply_cleanse(card: Card, zone: String) -> bool:
+	if not _can_use_cleanse() or not is_instance_valid(card) or not card.is_on_board:
+		return false
+	match zone:
+		"top":
+			return card.is_dirty_top
+		"front":
+			return card.is_dirty_front
+		"back":
+			return card.is_dirty_back
+	return false
 
 # --- КАЗИНО ЗАБЕГ: активируемая способность (v85) -----------------------------
 
@@ -7075,6 +7420,8 @@ func _apply_water_shield(card: Card, zone: String) -> bool:
 				_update_lines_and_auras()
 				if is_instance_valid(log_lbl):
 						log_lbl.text = LocX.t("the_water_shield_is_applied_it_will_soften_the_first_hit_on_the")
+				# v187: журнал боя — щит как бафф (миниатюра карты).
+				_append_battle_journal_entry(LocX.t("journal_shield_s_s") % [LocX.t(card.data.title), LocX.zone_name(zone)], "info", [card])
 				return true
 
 # --- v29: одноразовые модификаторы карт ------------------------------------
@@ -7146,6 +7493,8 @@ func _consume_water_shield(card: Card, zone: String) -> void:
 				if shield_consumed:
 						_update_lines_and_auras()
 						card.update_stats()   # v137: перерисовать зоны (снятие щита видно)
+						# v187: журнал боя — щит погас, смягчив удар.
+						_append_battle_journal_entry(LocX.t("journal_shield_spent_s_s") % [LocX.t(card.data.title), LocX.zone_name(zone)], "info", [card])
 
 func _on_viewport_resized() -> void:
 				# v37: пересобирает панель энергии при изменении размера окна
@@ -7377,6 +7726,8 @@ func _clear_all_selections() -> void:
 				_cancel_water_shield_targeting()
 				_cancel_multi_def()
 				_cancel_cleanse_targeting()
+				_cancel_stun_targeting()   # v187: клик по столу гасит и режим стана…
+				_cancel_slap_targeting()   # …и шлепка (как у щита/очистки)
 				if is_instance_valid(defense_menu): _cancel_pending_placement()
 				if is_instance_valid(selected_card): _deselect_card()
 				if heal_source_card != null:
@@ -7656,6 +8007,7 @@ func _start_player_turn() -> void:
 				await _reassign_auto_targets()
 				_check_stan_validity()
 				_kill_bonus_recover_stuns()   # v181: стан карт игрока (метка «стан») спадает
+				_sweep_dead_cards()   # v187: то же — в начале хода игрока
 
 				for p_slot in player_slots:
 						if p_slot.current_card and p_slot.current_card.stun_cooldown > 0:
@@ -7820,6 +8172,14 @@ func _on_card_single_click(card: Card) -> void:
 						_apply_zone_cleanse(card, cleanse_zone)
 					else:
 						_cancel_cleanse_targeting()
+					return
+
+				if _slap_targeting:
+					# v187: ШЛЕПОК — выбор СВОЕЙ карты на столе (как стан — выбор врага).
+					if is_instance_valid(card) and card.is_on_board and not card.is_enemy_card:
+						_apply_player_slap(card)
+					else:
+						_cancel_slap_targeting()
 					return
 
 				if _water_shield_targeting:
@@ -10085,7 +10445,7 @@ func _kill_mark_try_assign(enemy_card: Card) -> void:
 					enemy_card.set_kill_mark(effect, int(Global.KILL_BONUS.get("turns", 3)), positive)
 					var mark_color := Color(0.36, 0.92, 0.45) if positive else Color(0.95, 0.30, 0.40)
 					_spawn_status_text(enemy_card.get_global_rect().get_center() + Vector2(0.0, -Card.CARD_SIZE.y * 0.25), LocX.t("kill_mark_arrived_s_d") % [_kill_mark_title(effect), int(Global.KILL_BONUS.get("turns", 3))], mark_color)
-					_append_battle_journal_entry(LocX.t("kill_mark_journal_s_s") % [LocX.t(enemy_card.data.title), _kill_mark_title(effect)], "info")
+					_append_battle_journal_entry(LocX.t("kill_mark_journal_s_s") % [LocX.t(enemy_card.data.title), _kill_mark_title(effect)], "info", [enemy_card])
 
 # v181: отсчёт меток — в КОНЦЕ хода игрока (в _do_end_turn, до боя): метка,
 # поставленная врагом между ходами, живёт ровно turns ПОЛНЫХ ходов игрока.
@@ -10103,7 +10463,7 @@ func _kill_mark_tick() -> void:
 							enemy_card.set_kill_mark(effect, enemy_card.kill_mark_turns, enemy_card.kill_mark_positive)
 							continue
 						enemy_card.clear_kill_mark()
-						_append_battle_journal_entry(LocX.t("kill_mark_expired_s_s") % [LocX.t(enemy_card.data.title), _kill_mark_title(effect)], "info")
+						_append_battle_journal_entry(LocX.t("kill_mark_expired_s_s") % [LocX.t(enemy_card.data.title), _kill_mark_title(effect)], "info", [enemy_card])
 
 # «Убийца», когда карта врага умерла без явного источника (способность, цепочка):
 # карта игрока, связанная с этим врагом, иначе случайная своя карта на столе.
@@ -10142,7 +10502,7 @@ func _kill_mark_trigger(dying: Card, killer: Card) -> void:
 					AudioManager.play_sfx("heal" if positive else "hit")
 					if is_instance_valid(log_lbl):
 						log_lbl.text = LocX.t("kill_mark_log_s_s") % [LocX.t(dying.data.title), _kill_mark_title(effect)]
-					_append_battle_journal_entry(LocX.t("kill_mark_journal_s_s") % [LocX.t(dying.data.title), _kill_mark_title(effect)], "damage_out" if positive else "damage_in")
+					_append_battle_journal_entry(LocX.t("kill_mark_journal_s_s") % [LocX.t(dying.data.title), _kill_mark_title(effect)], "damage_out" if positive else "damage_in", [dying, killer_card])
 					_kill_mark_chain += 1
 					match effect:
 						"heal_killer":
@@ -10392,6 +10752,8 @@ func _kill_mark_heal_killer(killer_card: Card) -> void:
 					killer_card.update_stats()
 					if healed_total > 0:
 						_spawn_dmg_text(_card_stat_center(killer_card, "top"), healed_total, true)
+					# v187: журнал боя — лечение убившей карты (бафф, миниатюра).
+					_append_battle_journal_entry(LocX.t("journal_buff_heal_s_d") % [LocX.t(killer_card.data.title), healed_total], "info", [killer_card])
 
 # ЯРОСТЬ: убившей карте +amount атаки до конца боя (значок «+N» на карте).
 func _kill_mark_attack_up(killer_card: Card) -> void:
@@ -10402,6 +10764,8 @@ func _kill_mark_attack_up(killer_card: Card) -> void:
 					killer_card.set_meta("kill_bonus_attack", int(killer_card.get_meta("kill_bonus_attack", 0)) + amount)
 					killer_card.update_stats()
 					_spawn_status_text(_get_attack_stat_global_center(killer_card), LocX.t("kill_mark_attack_up_d") % amount, Color(0.36, 0.92, 0.45))
+					# v187: журнал боя — бафф «+N атаки» (миниатюра).
+					_append_battle_journal_entry(LocX.t("journal_buff_attack_s_d") % [LocX.t(killer_card.data.title), amount], "damage_out", [killer_card])
 					_kill_bonus_refresh_chips(killer_card)
 
 # ГЛОТОК: слабое лечение всех своих карт на столе (+amount к каждой зоне).
@@ -10455,7 +10819,7 @@ func _kill_mark_kill_random_enemy(dying: Card, killer_card: Card) -> void:
 					if not is_instance_valid(victim_slot):
 						return
 					victim.current_defense = 0
-					_append_battle_journal_entry(LocX.t("kill_mark_slain_s") % LocX.t(victim.data.title), "damage_out")
+					_append_battle_journal_entry(LocX.t("kill_mark_slain_s") % LocX.t(victim.data.title), "damage_out", [victim])
 					_show_kill_mark_banner("kill_random_enemy", true, LocX.t("kill_mark_slain_s") % LocX.t(victim.data.title))
 					_kill_enemy_card(victim, victim_slot, null, killer_card)
 
@@ -10492,6 +10856,8 @@ func _kill_mark_dirty_killer(killer_card: Card) -> void:
 						killer_card.is_dirty_back = true
 						killer_card.is_water_shield_back = false
 					killer_card.update_stats()
+					# v187: журнал боя — дебафф «все зоны загрязнены» (миниатюра).
+					_append_battle_journal_entry(LocX.t("journal_debuff_dirt_s") % LocX.t(killer_card.data.title), "damage_in", [killer_card])
 					_spawn_status_text(_card_stat_center(killer_card, "top"), LocX.t("kill_mark_dirty_badge"), Color(1.0, 0.42, 0.38))
 
 # СТАН: убившая карта пропускает следующую контратаку и не связывается (см.
@@ -10540,6 +10906,8 @@ func _kill_bonus_stun_player_card(card: Card) -> void:
 					card.remove_meta("kill_bonus_stun_noted")
 					card.update_stats()
 					_spawn_status_text(card.get_global_rect().get_center(), LocX.t("stun_the_card_cannot_act"), Color(0.62, 0.56, 0.9))
+					# v187: журнал боя — стан карты игрока как дебафф (миниатюра).
+					_append_battle_journal_entry(LocX.t("journal_debuff_stun_s") % LocX.t(card.data.title), "damage_in", [card])
 
 # Контратака застанённой карты пропала: надпись «СТАН: контратаки нет» — один раз
 # за фазу врага на карту (при серии ударов не мельтешило).
@@ -10673,6 +11041,8 @@ func _survival_capture_player_card(card: Card) -> Dictionary:
 					state["stun"] = int(card.stun_turns)
 					state["stun_phase"] = int(card.get_meta("kill_bonus_stun_phase", _kill_mark_phase_serial))
 					state["bonus_attack"] = int(card.get_meta("kill_bonus_attack", 0))
+					state["flat_mods"] = card.casino_run_flat_mods.duplicate(true)   # v187: прибавки шлепка
+					state["slap"] = int(card.get_meta("slap_defense", 0))
 					state["team_id"] = str(card.active_team_id)
 					state["team_bonuses"] = card.active_team_bonus_values.duplicate(true)
 					state["team_title"] = str(card.get_meta("active_team_title", ""))
@@ -10840,6 +11210,13 @@ func _survival_restore_player_card(state: Dictionary, slot: Slot) -> Card:
 					var bonus_attack := int(state.get("bonus_attack", 0))
 					if bonus_attack > 0:
 						card.set_meta("kill_bonus_attack", bonus_attack)
+					# v187: прибавки шлепка — статы карты уже восстановлены из снимка, восстанавливаются только записи.
+					var saved_flat_mods: Variant = state.get("flat_mods", {})
+					if saved_flat_mods is Dictionary:
+						card.casino_run_flat_mods = (saved_flat_mods as Dictionary).duplicate(true)
+					var saved_slap := int(state.get("slap", 0))
+					if saved_slap > 0:
+						card.set_meta("slap_defense", saved_slap)
 					_survival_apply_saved_team(card, state)
 					var copy_uid := int(state.get("uid", 0))
 					if copy_uid > 0:
@@ -11108,6 +11485,9 @@ func _survival_enemy_play() -> void:
 # v179: ФАЗА N — крупная надпись по центру (как «РАУНД N» забега): плавно
 # проявляется, висит и гаснет; кликов не ловит, бой не блокирует.
 func _show_survival_phase_banner(phase_index: int) -> void:
+				# v187: журнал боя — новая фаза выживания и её прибавка к награде.
+				var phase_growth := _survival_reward_growth_text()
+				_append_battle_journal_entry(LocX.t("journal_survival_phase_d_s") % [phase_index, phase_growth if not phase_growth.is_empty() else LocX.t("survival_reward_now_line_d_d") % [int(Global.survival_reward_breakdown(_survival_turns_survived, _survival_phase).get("bbucks", 0)), int(Global.survival_reward_breakdown(_survival_turns_survived, _survival_phase).get("material", 0))]], "round")
 				var layer := CanvasLayer.new()
 				layer.layer = 950
 				layer.name = "SurvivalPhaseBannerLayer"
@@ -11301,6 +11681,49 @@ func _is_card_dead(card: Card) -> bool:
 				if card.connections.has("back") and card.current_back <= 0: return true
 				return false
 
+# v187: СТРАХОВКА «КАРТА С НУЛЁВОЙ ЗАЩИТОЙ ЖИВА». Все пути смерти сходятся к
+# правилу _is_card_dead (связанная зона защиты на 0) и к проверке
+# current_defense <= 0 у врага, но в длинных анимационных цепочках проверку мог
+# пропустить ранний выход. Сверка в конце фазы боя и в начале хода игрока: карта
+# на столе со связанной зоной на 0 (враг — с 0 HP) уходит в сброс тем же кодом
+# смерти. Исключения прежние: карта «в минусе» (перк дамагера — ход в минусе),
+# карта мультизащиты, чью смерть до конца группы держит сама группа, призывы.
+# Карту мультизащиты с zones на 0 это НЕ трогает: для неё _is_card_dead
+# возвращает «все связи исчерпаны», а не «одна зона на нуле».
+func _sweep_dead_cards() -> void:
+				if _battle_over:
+						return
+				for player_slot in player_slots:
+						if not is_instance_valid(player_slot) or not is_instance_valid(player_slot.current_card):
+								continue
+						var player_card: Card = player_slot.current_card
+						if not player_card.is_on_board or player_card.has_meta("casino_negative_hp"):
+								continue
+						if _is_multi_defense_death_deferred(player_card):
+								continue
+						if _is_card_dead(player_card):
+								# v187: подсказка — почему карта уходит (один раз за карту за фазу).
+								_spawn_status_text(player_card.get_global_rect().get_center(), LocX.t("card_zero_defense_falls"), Color(1.0, 0.55, 0.45))
+								_kill_player_card(player_card, player_slot)
+				for enemy_slot in enemy_slots:
+						if not is_instance_valid(enemy_slot) or not is_instance_valid(enemy_slot.current_card):
+								continue
+						var enemy_card: Card = enemy_slot.current_card
+						if enemy_card.is_on_board and int(enemy_card.current_defense) <= 0:
+								_kill_enemy_card(enemy_card, enemy_slot)
+
+# v187: МУЛЬТИЗАЩИТА — зона на нуле, но карта жива, пока активна другая её связь
+# с ТЕМ ЖЕ врагом (правило _uses_multi_defense_shared_target_rule). Подсказка
+# и запись журнала — один раз за карту за фазу (при серии ударов не мельтешило).
+func _note_zero_zone_holds(card: Card, zone: String) -> void:
+				if not is_instance_valid(card) or zone == "":
+						return
+				if int(card.get_meta("zero_zone_holds_noted", -1)) == _kill_mark_phase_serial:
+						return
+				card.set_meta("zero_zone_holds_noted", _kill_mark_phase_serial)
+				_spawn_status_text(_card_stat_center(card, zone), LocX.t("card_zero_zone_holds"), Color(0.95, 0.85, 0.5))
+				_append_battle_journal_entry(LocX.t("journal_holds_s_s") % [LocX.t(card.data.title), LocX.zone_name(zone)], "info", [card])
+
 func _get_dead_card_destination(side: String, visible_card_size: Vector2) -> Dictionary:
 				var viewport_size := get_viewport_rect().size
 				var half_top := 0.0 if side == "enemy" else viewport_size.y * 0.5
@@ -11451,6 +11874,8 @@ func _kill_player_card(card: Card, slot: Slot) -> void:
 				card.pop_temporary_art()
 
 				card.set_dead_visual()
+				# v187: журнал боя — гибель карты игрока (миниатюра обложки смерти).
+				_append_battle_journal_entry(LocX.t("journal_player_died_s") % LocX.t(card.data.title), "damage_in", [card])
 				# v67: ЭФФЕКТ КРОВИ на погибшей карте игрока (вкл/выкл в настройках).
 				_show_death_blood_effect(card)
 				card.remove_aura(); card.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -11527,6 +11952,8 @@ func _kill_enemy_card(card: Card, slot: Slot, flank_source: Card = null, killer_
 				card.clear_kill_mark()
 				_remove_flank_connections_for_card(card)
 				card.set_dead_visual()
+				# v187: журнал боя — карта врага повержена (миниатюра обложки смерти).
+				_append_battle_journal_entry(LocX.t("journal_enemy_slain_s") % LocX.t(card.data.title), "damage_out", [card])
 				var e_idx = enemy_slots.find(slot)
 				if e_idx == -1: return
 				var affected_player_cards: Array[Card] = []
@@ -11574,6 +12001,8 @@ func _kill_enemy_card(card: Card, slot: Slot, flank_source: Card = null, killer_
 										p_card.is_water_shield_back = false
 									if newly_dirtied:
 										p_card.gain_action_experience("dirty_defense")
+										# v187: журнал боя — защита загрязнена (дебафф, миниатюра).
+										_append_battle_journal_entry(LocX.t("journal_dirt_s_s") % [LocX.t(p_card.data.title), LocX.zone_name(def_type)], "damage_in", [p_card])
 									p_card.update_stats()
 
 				if slot.current_card == card: slot.current_card = null
@@ -11627,6 +12056,29 @@ func _kill_enemy_card(card: Card, slot: Slot, flank_source: Card = null, killer_
 							card.modulate = dead_tint
 				)
 
+# v187: прирост награды выживания с прошлой записи журнала: «+8 B$ · +1 материи»
+# (+ пак, когда фаза впервые его даёт). Пусто — награда не выросла.
+var _survival_reward_last: Dictionary = {}
+func _survival_reward_growth_text() -> String:
+				var breakdown := Global.survival_reward_breakdown(_survival_turns_survived, _survival_phase)
+				var bbucks := int(breakdown.get("bbucks", 0))
+				var material := int(breakdown.get("material", 0))
+				var pack_rarity := int(breakdown.get("pack_rarity", -1))
+				var prev_bbucks := int(_survival_reward_last.get("bbucks", 0))
+				var prev_material := int(_survival_reward_last.get("material", 0))
+				var prev_pack := int(_survival_reward_last.get("pack_rarity", -1))
+				_survival_reward_last = {"bbucks": bbucks, "material": material, "pack_rarity": pack_rarity}
+				if bbucks <= prev_bbucks and material <= prev_material and pack_rarity <= prev_pack:
+					return ""
+				var parts: Array[String] = []
+				if bbucks > prev_bbucks:
+					parts.append(LocX.t("survival_growth_bbucks_d") % (bbucks - prev_bbucks))
+				if material > prev_material:
+					parts.append(LocX.t("survival_growth_material_d") % (material - prev_material))
+				if pack_rarity > prev_pack:
+					parts.append(LocX.t("survival_growth_pack_s") % LocX.t(["common_2", "silver_2", "gold_2"][clampi(pack_rarity, 0, 2)]))
+				return LocX.t("survival_growth_line_s") % " · ".join(parts)
+
 # v182: строка награды выживания «на сейчас» — одна формула с экраном результата.
 func _survival_reward_now_text() -> String:
 				var breakdown := Global.survival_reward_breakdown(_survival_turns_survived, _survival_phase)
@@ -11643,6 +12095,9 @@ func _combat_phase() -> void:
 				_append_battle_journal_entry(LocX.t("round_d_battle_start") % maxi(1, turn), "round")
 				if _survival_active:   # v182: в выживании рядом с раундом — накопленная награда
 					_append_battle_journal_entry(_survival_reward_now_text(), "info")
+					var reward_growth := _survival_reward_growth_text()   # v187: насколько награда выросла
+					if not reward_growth.is_empty():
+						_append_battle_journal_entry(reward_growth, "round")
 				_clear_visuals()
 
 				var heals: Array = heal_connections.duplicate(true)
@@ -11701,6 +12156,7 @@ func _combat_phase() -> void:
 						if player_slot.current_card != null:
 							player_slot.current_card.gain_action_experience("survived_round")
 				await get_tree().process_frame
+				_sweep_dead_cards()   # v187: страховка — «карта с 0 защиты жива» невозможна
 				_check_win()
 
 func _phase_heal(heals: Array) -> void:
@@ -11826,6 +12282,8 @@ func _phase_heal(heals: Array) -> void:
 						if target != source:
 							target.gain_action_experience("healed")
 
+						# v187: журнал боя — лечение/вампиризм с миниатюрами обеих карт.
+						_append_battle_journal_entry(LocX.t("journal_vampirism_s_s_d_s" if conn.get("is_reverse", false) else "journal_heal_s_s_d_s") % [LocX.t(source.data.title), LocX.t(target.data.title), LocX.zone_name(type), amount], "info", [source, target])
 						_spawn_dmg_text(_card_stat_center(target, type), amount, true)
 						if type == "top" and not conn.get("is_reverse", false) and source != target and source.data.def_top > 0:
 							_spawn_dmg_text(_card_stat_center(source, "top"), amount, true)
@@ -13700,6 +14158,9 @@ func _phase_enemy_attacks() -> void:
 							var deferred_death_slot: Slot = null
 							if _is_card_dead(target_p) and not _is_multi_defense_death_deferred(target_p):
 								deferred_death_slot = target_p.get_parent() as Slot
+							# v187: мультизащита — зона на нуле, но карта жива, пока активна другая её связь с ТЕМ ЖЕ врагом: подсказка (раз за фазу).
+							elif is_instance_valid(target_p) and target_p.is_on_board and used_zone != "" and target_p.connections.has(used_zone) and int(target_p.get("current_" + used_zone)) <= 0 and not _is_multi_defense_death_deferred(target_p):
+								_note_zero_zone_holds(target_p, used_zone)
 
 							if target_p == e_card.grudge_stunner:
 								e_card.is_enraged = false
@@ -14935,6 +15396,7 @@ func _refresh_ui() -> void:
 				_refresh_water_shield_button()
 				_refresh_stun_ability_button()
 				_refresh_cleanse_ability_button()
+				_refresh_slap_ability_button()
 				var cells: Array = Global.energy_bar_config.cells
 				for index in range(mini(energy_labels.size(), cells.size())):
 						var cell: Dictionary = cells[index]

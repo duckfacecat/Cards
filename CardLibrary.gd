@@ -47,6 +47,7 @@ const CARD_TILE_WIDTH := 240.0
 const UiStyle := preload("res://Scripts/UiStyle.gd")
 # v20: затемнение неполученных карт в коллекции использует общую функцию FX.
 const FragmentsFXScript := preload("res://Scripts/CardFragmentsFX.gd")
+const CardCatalogGridScript := preload("res://Scripts/CardCatalogGrid.gd")   # v193: сетка карт с ленивой сборкой
 
 func _ready() -> void:
 			process_mode = Node.PROCESS_MODE_ALWAYS
@@ -446,11 +447,10 @@ func _refresh_grid_for_tab(tab_index: int, force: bool = false, reset_selection:
 			_grid_build_generation[tab_index] += 1
 			var generation := _grid_build_generation[tab_index]
 			_grid_built[tab_index] = false
-			_clear_grid(grid)
-			var loading_label := Label.new()
-			loading_label.text = LocX.t("loading_cards")
-			loading_label.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75))
-			grid.add_child(loading_label)
+			# v193: сетка больше НЕ очищается целиком и без надписи «Загрузка карт...» внутри
+			# неё: ленивая сборка (Scripts/CardCatalogGrid.gd) ставит за один кадр заглушки
+			# ФИНАЛЬНОГО размера, настоящие Card собирает по бюджету кадра, а плитки с той же
+			# сигнатурой контента при пересборке остаются на месте (без free() дерева).
 			if reset_selection and is_instance_valid(library_tabs) and library_tabs.current_tab == tab_index:
 				_clear_selection_details()
 
@@ -475,20 +475,68 @@ func _refresh_grid_for_tab(tab_index: int, force: bool = false, reset_selection:
 
 			if not is_instance_valid(self) or generation != _grid_build_generation[tab_index]:
 				return
-			_clear_grid(grid)
-			var added_count := 0
+			var build_stub := func(data: CardData) -> Control:
+				# Заглушка размером с плитку коллекции: панель карты + те же подписи, что и в
+				# _make_library_tile (имя, редкость/копии/фрагменты, уровень/опыт, полоска).
+				var enemy_tile := tab_index == 1
+				var stub := PanelContainer.new()
+				var stub_style := ThemeManager.panel_style(10)
+				stub_style.set_meta("tm_managed", true)
+				stub.add_theme_stylebox_override("panel", stub_style)
+				stub.custom_minimum_size = Vector2(CARD_TILE_WIDTH, 0)
+				stub.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+				# Текст для быстрого поиска — как у настоящей плитки (фильтр без пересоздания).
+				stub.set_meta("search_text", (str(data.title) + " " + str(data.description)).to_lower())
+				var stub_box := VBoxContainer.new()
+				stub_box.add_theme_constant_override("separation", 4)
+				stub.add_child(stub_box)
+				var owned := Global.get_owned_card_count(data)
+				var fragments := Global.get_card_fragment_count(data)
+				var card_panel := CardCatalogGridScript.make_card_panel(Card.CARD_SIZE)
+				# v20: неполученная карта без фрагментов — ТЁМНЫЙ силуэт (как у настоящей плитки).
+				if not enemy_tile and owned <= 0 and fragments <= 0:
+					card_panel.modulate = Color(0.30, 0.30, 0.34)
+				stub_box.add_child(card_panel)
+				var name_label := Label.new()
+				name_label.text = LocX.t(data.title)
+				name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				stub_box.add_child(name_label)
+				if not enemy_tile:
+					var ownership_label := Label.new()
+					ownership_label.text = LocX.t("s_copies_d_fragments_d_2") % [Global.get_rarity_name(data.rarity), owned, fragments]
+					ownership_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+					ownership_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					ownership_label.custom_minimum_size.x = CARD_TILE_WIDTH - 8.0
+					ownership_label.add_theme_font_size_override("font_size", 11)
+					ownership_label.add_theme_color_override("font_color", UiStyle.rarity_color(data.rarity))
+					stub_box.add_child(ownership_label)
+					var progress: Dictionary = Global.get_card_progress(data)
+					var progress_label := Label.new()
+					progress_label.text = LocX.t("level_d_d_xp_2") % [int(progress.get("level", 1)), int(progress.get("xp", 0))]
+					progress_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+					progress_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					progress_label.custom_minimum_size.x = CARD_TILE_WIDTH - 8.0
+					progress_label.add_theme_font_size_override("font_size", 12)
+					stub_box.add_child(progress_label)
+					# v32: у НЕполученной карты полоска уровня/опыта почти невидима.
+					if owned <= 0:
+						progress_label.modulate = Color(1.0, 1.0, 1.0, 0.15)
+					var track_stub := Control.new()
+					track_stub.custom_minimum_size.y = 8
+					stub_box.add_child(track_stub)
+				return stub
+			var build_tile := func(data: CardData) -> Control:
+				return _make_library_tile(data, tab_index == 1)
+			var tile_signature := func(data: CardData) -> String:
+				var progress: Dictionary = Global.get_card_progress(data)
+				return "%s|%s|%d|%d|%d|%d|%s|%s" % [data.get_progress_key(), "1" if tab_index == 1 else "0", Global.get_owned_card_count(data), Global.get_card_fragment_count(data), int(progress.get("level", 1)), int(progress.get("xp", 0)), str(progress.get("progress", 0.0)), Global.get_rarity_name(data.rarity)]
+			var listed_cards: Array[CardData] = []
 			for data in source_cards:
 				if not _matches_search(data):
 					continue
-				_add_library_card(grid, data, tab_index == 1)
-				added_count += 1
-				# Card.setup creates a fairly deep control tree. Yield in small batches
-				# so a large catalogue does not freeze the menu. Hidden tabs are allowed
-				# to finish building in the background.
-				if added_count % 4 == 0:
-					await get_tree().process_frame
-					if not is_instance_valid(self) or generation != _grid_build_generation[tab_index]:
-						return
+				listed_cards.append(data)
+			CardCatalogGridScript.populate(grid, listed_cards, build_stub, build_tile, tile_signature)
 			_add_empty_state(grid, tab_index)
 			_grid_built[tab_index] = true
 			_grid_search_terms[tab_index] = search_term
@@ -572,6 +620,10 @@ func _make_library_tile(data: CardData, is_enemy: bool) -> PanelContainer:
 			# v50: в КАТАЛОГЕ подсказки перков/описания при наведении выключены —
 			# текст перка показывается только на большой карте в ПРЕДПРОСМОТРЕ.
 			card.setup(data, true, false, is_enemy)
+			# v188: плитка коллекции — декоративная: не слушает кадры, физику и ввод.
+			card.set_process(false)
+			card.set_physics_process(false)
+			card.set_process_input(false)
 			card.is_on_board = true
 			# v44: в коллекции карты ПЕРЕТАСКИВАТЬ НЕЛЬЗЯ (только просмотр).
 			card.set_meta("no_drag", true)
