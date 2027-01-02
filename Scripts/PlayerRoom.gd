@@ -91,6 +91,8 @@ var _bench_lilac_card: Card = null
 var _bench_blue_cards: Array[Card] = []
 var _bench_actions_bar: HFlowContainer = null
 var _bench_tokens: Array = []
+# v196: плитки, у которых торцы веера ещё строятся по шагам (см. _build_pending_tile_peeks)
+var _pending_peek_tiles: Array = []
 var _bench_flash_tween: Tween = null
 var _fx_layer: Control = null
 var _search_field: LineEdit = null
@@ -124,9 +126,16 @@ func _ready() -> void:
 	call_deferred("_build_ui_deferred")
 
 func _build_ui_deferred() -> void:
+	# v196: сборка кабинета разбита на ЭТАПЫ с кадром между ними. Раньше ВЕСЬ интерфейс
+	# (фон, шапка, вкладки, панель действий с токенами модификаторов, проход темы) строился
+	# в ОДНОМ кадре — экран загрузки замирал на первом кадре. Теперь: (1) фон + шапка +
+	# валюты, (2) левая зона (вкладки/каталог), (3) панель действий, (4) проход темы и
+	# запуск сборки инвентаря. Экран загрузки показан с кадра клика (_ready) и живёт до
+	# конца сборки инвентаря (_loading_finish). Порядок построения и содержимое не менялись.
 	await get_tree().process_frame
 	if not is_inside_tree():
 		return
+	# Этап 1: фон, шапка, валюты.
 	theme = UiStyle.make_theme()
 	var bg := ColorRect.new()
 	bg.color = UiStyle.COLOR_BG
@@ -167,14 +176,25 @@ func _build_ui_deferred() -> void:
 	resources_box.add_child(_make_currency_chip(UiStyle.make_silver_icon(UiStyle.CURRENCY_ICON_SIZE)))
 	resources_box.add_child(_make_currency_chip(UiStyle.make_gold_icon(UiStyle.CURRENCY_ICON_SIZE)))
 	resources_box.add_child(_make_currency_chip(UiStyle.make_material_icon(UiStyle.CURRENCY_ICON_SIZE)))
-	# --- Левая сторона (вкладки) + правая (панель действий) ---
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	# Этап 2: левая сторона (вкладки) + правая колонка.
 	var columns := HBoxContainer.new()
 	columns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	columns.add_theme_constant_override("separation", 18)
 	layout.add_child(columns)
 	_build_left_area(columns)
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	# Этап 3: панель действий (токены модификаторов с иконками).
 	_build_action_area(columns)
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	# Этап 4: проход темы и запуск сборки инвентаря.
 	Global.register_ui_screen(self, "player_room", bg)
 	_refresh_resources()
 	_refresh_packs_list()
@@ -263,7 +283,19 @@ func _begin_resource_coin_flight(kind: String, amount: int) -> Dictionary:
 		_refresh_resources()
 	return {"target": target, "tick": tick}
 
+# v194: очередь завершения обновления инвентаря — _finish_inventory_refresh только
+# ставит флаг; тело выполняется ОДИН раз за кадр (call_deferred): несколько обновлений
+# за кадр завершаются одним пересчётом счётчиков/фильтра/выделения.
+var _finish_inventory_refresh_queued := false
+
 func _finish_inventory_refresh() -> void:
+	if _finish_inventory_refresh_queued:
+		return
+	_finish_inventory_refresh_queued = true
+	call_deferred("_do_finish_inventory_refresh")
+
+func _do_finish_inventory_refresh() -> void:
+	_finish_inventory_refresh_queued = false
 	_loading_report("final", 0.95)
 	_refresh_counter()
 	_apply_search_filter()
@@ -369,11 +401,9 @@ func _loading_report(stage: String, value: float) -> void:
 func _loading_finish() -> void:
 	if not is_instance_valid(_loading_overlay):
 		return
-	Global.prime_shred_result_queue()
-	CardDatabase.prime_collection_cover_warmup()
-	var queued_fragments: Array = Global.get_shred_queue_fragments()
-	if not queued_fragments.is_empty():
-		FragmentsFXScript.start_cover_warmup(queued_fragments)
+	# v196: прогрев шредера, обложек коллекции и осколков вынесен из кадра финиша в
+	# call_deferred — раньше три тяжёлых primes стояли в кадре закрытия экрана загрузки.
+	call_deferred("_loading_finish_warmup")
 	_set_loading_progress(1.0)
 	var overlay := _loading_overlay
 	var layer := _loading_layer
@@ -390,6 +420,16 @@ func _loading_finish() -> void:
 		if is_instance_valid(overlay):
 			overlay.queue_free()
 	)
+
+# v196: отложенный прогрев после закрытия экрана загрузки (см. _loading_finish).
+func _loading_finish_warmup() -> void:
+	if not is_inside_tree():
+		return
+	Global.prime_shred_result_queue()
+	CardDatabase.prime_collection_cover_warmup()
+	var queued_fragments: Array = Global.get_shred_queue_fragments()
+	if not queued_fragments.is_empty():
+		FragmentsFXScript.start_cover_warmup(queued_fragments)
 
 func _process(_delta: float) -> void:
 	FragmentsFXScript.poll_preloads()
@@ -1002,10 +1042,12 @@ func _plan_tile_group(tiles: Dictionary, visuals: Dictionary, _grid: HFlowContai
 	return {"tasks": tasks, "present": present, "tiles": tiles, "visuals": visuals}
 
 func _create_planned_tile(task: Dictionary, tiles: Dictionary, visuals: Dictionary, grid: HFlowContainer) -> void:
-	var new_tile := _make_inventory_tile(task["data"], int(task["copy_uid"]), bool(task["fragment"]))
+	var new_tile := _make_inventory_tile(task["data"], int(task["copy_uid"]), bool(task["fragment"]), true)   # v196: торцы веера — отложенно
 	tiles[str(task["key"])] = new_tile
 	visuals[str(task["key"])] = new_tile.visual_card
 	grid.add_child(new_tile)
+	if new_tile.has_meta("v196_pending_peeks"):
+		_pending_peek_tiles.append(new_tile)   # v196
 
 func _start_deferred_inventory_load() -> void:
 	await get_tree().process_frame
@@ -1020,6 +1062,7 @@ func _start_deferred_inventory_load() -> void:
 func _sync_inventory_chunked() -> void:
 	_loading_generation += 1
 	var generation := _loading_generation
+	_pending_peek_tiles.clear()   # v196
 	_begin_tile_sig_pass()
 	var catalog: Array[CardData] = CardDatabase.get_player_cards(true)
 	if not is_inside_tree() or generation != _loading_generation:
@@ -1028,6 +1071,7 @@ func _sync_inventory_chunked() -> void:
 	_rebuild_data_index()
 	_loading_report("catalog", 0.45)
 	var ordered := _current_ordered_keys()
+	var frame_started_msec := float(Time.get_ticks_msec())   # v196: см. tile_frame_budget
 	var group_plans: Array = [
 		_plan_tile_group(_tile_panels, _tile_cards, cards_grid, ordered, false),
 	]
@@ -1038,14 +1082,23 @@ func _sync_inventory_chunked() -> void:
 		total_tasks += (group_plan["tasks"] as Array).size()
 	CardDatabase.prime_collection_cover_warmup()
 	var created_tasks := 0
-	var tile_frame_budget := 24.0 if is_instance_valid(_loading_overlay) else 12.0
-	var frame_started_msec := float(Time.get_ticks_msec())
+	# v196: бюджет кадра снижен до 8 мс (и при экране загрузки тоже); отсчёт кадра ведётся
+	# ДО планирования, чтобы полные Card.setup торцов веера из _plan_tile_group тоже
+	# считались в бюджет кадра.
+	var tile_frame_budget := 8.0
 	for group_index in range(group_plans.size()):
 		var group_plan: Dictionary = group_plans[group_index]
 		var group_grid: HFlowContainer = cards_grid if group_index == 0 else _frag_grid
 		for task in group_plan["tasks"]:
 			if generation != _loading_generation or not is_inside_tree():
 				return
+			# v196: сначала добираем торцы веера уже созданных плиток — по одной карте за шаг, в бюджете кадра
+			while not _pending_peek_tiles.is_empty() and float(Time.get_ticks_msec()) - frame_started_msec < tile_frame_budget:
+				_build_pending_tile_peeks()
+			if not _pending_peek_tiles.is_empty() and float(Time.get_ticks_msec()) - frame_started_msec >= tile_frame_budget:
+				# v196: кадр уже потрачен на торцы — новая плитка в следующем кадре
+				await get_tree().process_frame
+				frame_started_msec = float(Time.get_ticks_msec())
 			_create_planned_tile(task, group_plan["tiles"], group_plan["visuals"], group_grid)
 			created_tasks += 1
 			if float(Time.get_ticks_msec()) - frame_started_msec >= tile_frame_budget:
@@ -1053,18 +1106,34 @@ func _sync_inventory_chunked() -> void:
 				await get_tree().process_frame
 				frame_started_msec = float(Time.get_ticks_msec())
 		_order_tile_group(group_plan["tiles"], group_grid, group_plan["present"])
+	# v196: торцы веера последних плиток — в бюджете кадра, до закрытия экрана загрузки
+	while not _pending_peek_tiles.is_empty():
+		if generation != _loading_generation or not is_inside_tree():
+			return
+		_build_pending_tile_peeks()
+		if float(Time.get_ticks_msec()) - frame_started_msec >= tile_frame_budget:
+			await get_tree().process_frame
+			frame_started_msec = float(Time.get_ticks_msec())
 	if is_instance_valid(_empty_label):
 		_empty_label.visible = _tile_panels.is_empty()
 	_finish_inventory_refresh()
 	_apply_selection_highlight()
 
 func _order_tile_group(tiles: Dictionary, grid: HFlowContainer, present: Array[String]) -> void:
+	# v196: move_child — только если фактический индекс плитки отличается от целевого.
+	# Устаревшие плитки (queue_free в _plan_tile_group / _sync_card_tiles) до конца кадра
+	# остаются детьми контейнера и сдвигали индексы: каждая из них вызывала перенос всех
+	# следующих плиток (O(n²) пересортировок контейнера). Теперь они сразу отсоединяются
+	# от контейнера (само удаление узла — как раньше, в конце кадра), а живые плитки не
+	# трогаются, пока их порядок верен.
+	for child in grid.get_children():
+		if child is Control and (child as Control).is_queued_for_deletion():
+			grid.remove_child(child)
 	var index := 0
 	for key in present:
 		var tile: Variant = tiles.get(key)
 		if tile is Control and is_instance_valid(tile):
-			# move_child только если плитка реально не на своём месте.
-			if grid.get_child_count() > index and grid.get_child(index) != tile:
+			if (tile as Control).get_index() != index:
 				grid.move_child(tile as Control, index)
 			index += 1
 
@@ -1135,7 +1204,30 @@ func _find_card_by_key(key: String) -> CardData:
 				return card_data
 	return null
 
-func _make_inventory_tile(card_data: CardData, copy_uid: int = 0, fragment_mode := false) -> CollectionTile:
+# v196: аура плитки каталога (GradientTexture2D 240×320) — ОБЩАЯ статическая текстура
+# по ключу «редкость|fragment_mode». Раньше градиент и текстура создавались на КАЖДУЮ
+# плитку (сотни текстур при сборке каталога). Узел TileAura остаётся своей у каждой плитки
+# (свечение наведения меняет modulate узла, а не текстуру).
+static var _tile_aura_cache: Dictionary = {}
+
+static func _shared_tile_aura_texture(rarity: int, fragment_mode: bool) -> Texture2D:
+	var key := "%d|%s" % [rarity, str(fragment_mode)]
+	var cached: Texture2D = _tile_aura_cache.get(key)
+	if cached != null:
+		return cached
+	var tile_aura_gradient := Gradient.new()
+	tile_aura_gradient.set_color(0, Color(UiStyle.rarity_color(rarity), 0.30) if not fragment_mode else Color(0.72, 0.76, 0.86, 0.20))
+	tile_aura_gradient.set_color(1, Color(UiStyle.rarity_color(rarity), 0.0) if not fragment_mode else Color(0.72, 0.76, 0.86, 0.0))
+	var tile_aura_texture := GradientTexture2D.new()
+	tile_aura_texture.gradient = tile_aura_gradient
+	tile_aura_texture.fill = GradientTexture2D.FILL_RADIAL
+	tile_aura_texture.fill_from = Vector2(0.5, 0.42)
+	tile_aura_texture.fill_to = Vector2(0.5, 1.1)
+	tile_aura_texture.width = 240
+	tile_aura_texture.height = 320
+	_tile_aura_cache[key] = tile_aura_texture
+	return tile_aura_texture
+func _make_inventory_tile(card_data: CardData, copy_uid: int = 0, fragment_mode := false, defer_peeks := false) -> CollectionTile:
 	var key := _tile_key_for(card_data, copy_uid)
 	var tile := CollectionTile.new()
 	tile.room = self
@@ -1169,10 +1261,9 @@ func _make_inventory_tile(card_data: CardData, copy_uid: int = 0, fragment_mode 
 	var is_group_tile := fragment_mode or int(copy_uid) <= 0 or int(copy_uid) == _display_copy_uid_for(card_data)
 	if int(copy_uid) > 0 and not is_group_tile:
 		visual.set_meta("copy_uid", int(copy_uid))
-	if not fragment_mode:
-		visual.setup(card_data, true, false, false, clampi(copy_level, 1, 3))
-		visual._refresh_progress_ui()
-		visual.set_collection_battle_mods(Global.get_card_battle_modifiers(card_data, int(copy_uid)))
+	# v196: повторный setup основной карты убран: _update_tile_content в конце
+	# _make_inventory_tile сам делает полный setup (с прогрессом и модификаторами) —
+	# раньше карта собиралась дважды на каждую плитку.
 	visual.set_process(false)
 	visual.set_physics_process(false)
 	visual.set_process_input(false)
@@ -1184,17 +1275,7 @@ func _make_inventory_tile(card_data: CardData, copy_uid: int = 0, fragment_mode 
 	card_holder.custom_minimum_size = Vector2(200, 300)
 	card_holder.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	var tile_aura := TextureRect.new()
-	var tile_aura_gradient := Gradient.new()
-	tile_aura_gradient.set_color(0, Color(UiStyle.rarity_color(card_data.rarity), 0.30) if not fragment_mode else Color(0.72, 0.76, 0.86, 0.20))
-	tile_aura_gradient.set_color(1, Color(UiStyle.rarity_color(card_data.rarity), 0.0) if not fragment_mode else Color(0.72, 0.76, 0.86, 0.0))
-	var tile_aura_texture := GradientTexture2D.new()
-	tile_aura_texture.gradient = tile_aura_gradient
-	tile_aura_texture.fill = GradientTexture2D.FILL_RADIAL
-	tile_aura_texture.fill_from = Vector2(0.5, 0.42)
-	tile_aura_texture.fill_to = Vector2(0.5, 1.1)
-	tile_aura_texture.width = 240
-	tile_aura_texture.height = 320
-	tile_aura.texture = tile_aura_texture
+	tile_aura.texture = _shared_tile_aura_texture(card_data.rarity, fragment_mode)   # v196: ОДНА текстура ауры на «редкость|fragment_mode»
 	tile_aura.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tile_aura.stretch_mode = TextureRect.STRETCH_SCALE
 	tile_aura.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1260,10 +1341,10 @@ func _make_inventory_tile(card_data: CardData, copy_uid: int = 0, fragment_mode 
 	tile.set_meta("count_label", count_label)
 	tile.set_meta("rarity_label", rarity_label)
 	tile.gui_input.connect(_on_tile_input.bind(key, fragment_mode, tile))
-	_update_tile_content(tile, card_data, copy_uid, fragment_mode)
+	_update_tile_content(tile, card_data, copy_uid, fragment_mode, defer_peeks)
 	return tile
 
-func _update_tile_content(tile: Control, card_data: CardData, copy_uid: int = 0, fragment_mode := false) -> void:
+func _update_tile_content(tile: Control, card_data: CardData, copy_uid: int = 0, fragment_mode := false, defer_peeks := false) -> void:
 	var copy_level := _card_level_by_key(_tile_key_for(card_data, copy_uid))
 	var fragments := Global.get_card_fragment_count(card_data)
 	var content_sig := _tile_content_signature(card_data, int(copy_uid), bool(fragment_mode))
@@ -1297,38 +1378,34 @@ func _update_tile_content(tile: Control, card_data: CardData, copy_uid: int = 0,
 			count_label.text = LocX.t("level_d_d_xp") % [clampi(int(copy_rec_v.get("level", 1)), 1, 3), maxi(0, int(copy_rec_v.get("xp", 0)))]
 		else:
 			count_label.text = LocX.t("copies_d_level_d") % [Global.get_owned_card_count(card_data), clampi(copy_level, 1, 3)]
-		if tile.has_meta("peek_nodes"):
-			var peek_extras: Array = [] if _expanded_card_keys.has(card_data.get_progress_key()) else _peek_extra_records(card_data)
-			var peek_is_group := int(copy_uid) <= 0 or int(copy_uid) == _display_copy_uid_for(card_data)
-			var peek_nodes: Array = tile.get_meta("peek_nodes")
-			if peek_is_group and not peek_extras.is_empty():
-				peek_nodes = _ensure_peek_nodes(tile, mini(4, peek_extras.size()))
-			var peek_shown := 0
-			for peek_node in peek_nodes:
-				if not (peek_node is Control and is_instance_valid(peek_node)):
-					continue
-				var peek_visible := peek_shown < peek_extras.size()
-				(peek_node as Control).visible = peek_visible
-				if peek_visible:
-					var peek_record: Dictionary = peek_extras[peek_shown]
-					var peek_level := clampi(int(peek_record.get("level", 1)), 1, 3)
-					var peek_control := peek_node as Control
-					var peek_card_node: Variant = null
-					if peek_control.get_child_count() > 0:
-						peek_card_node = peek_control.get_child(peek_control.get_child_count() - 1)
-					if peek_card_node is Card and is_instance_valid(peek_card_node):
-						(peek_card_node as Card).set_meta("copy_uid", int(peek_record.get("uid", 0)))
-						(peek_card_node as Card).setup(card_data, false, false, false, peek_level)
-						(peek_card_node as Card).hide_price_and_energy = true
-						(peek_card_node as Card).price_panel_background_enabled = false
-						(peek_card_node as Card).mouse_filter = Control.MOUSE_FILTER_IGNORE
-						_force_mouse_ignore_recursive(peek_card_node as Node)
-						(peek_card_node as Card).size = Card.CARD_SIZE
-						(peek_card_node as Card).set_process(false)
-						(peek_card_node as Card).set_process_input(false)
-						(peek_card_node as Card).modulate = Color(1.0, 1.0, 1.0, 0.92)
-					peek_shown += 1
-			_apply_peek_stack_geometry(tile, false)
+			if tile.has_meta("peek_nodes"):
+				var peek_extras: Array = [] if _expanded_card_keys.has(card_data.get_progress_key()) else _peek_extra_records(card_data)
+				var peek_is_group := int(copy_uid) <= 0 or int(copy_uid) == _display_copy_uid_for(card_data)
+				var peek_nodes: Array = tile.get_meta("peek_nodes")
+				if peek_is_group and not peek_extras.is_empty():
+					peek_nodes = _ensure_peek_nodes(tile, mini(4, peek_extras.size()))
+				if peek_is_group and not peek_extras.is_empty() and defer_peeks:
+					# v196: при ПЕРВИЧНОЙ сборке каталога торцы веера строятся позже, по одной карте за шаг
+					# (_build_pending_tile_peeks): плитка с четырьмя торцами — это пять полных Card.setup
+					# (~25 мс в одном кадре), теперь кадр остаётся в бюджете 8 мс.
+					for peek_node in peek_nodes:
+						if peek_node is Control and is_instance_valid(peek_node):
+							(peek_node as Control).visible = false
+					tile.set_meta("v196_pending_peeks", {"card_data": card_data, "extras": peek_extras.duplicate(), "next": 0})
+					_apply_peek_stack_geometry(tile, false)
+				else:
+					if tile.has_meta("v196_pending_peeks"):
+						tile.remove_meta("v196_pending_peeks")   # v196: торцы собраны сразу — отложенная сборка не нужна
+					var peek_shown := 0
+					for peek_node in peek_nodes:
+						if not (peek_node is Control and is_instance_valid(peek_node)):
+							continue
+						var peek_visible := peek_shown < peek_extras.size()
+						(peek_node as Control).visible = peek_visible
+						if peek_visible:
+							_configure_peek_card(peek_node as Control, card_data, peek_extras[peek_shown])
+							peek_shown += 1
+					_apply_peek_stack_geometry(tile, false)
 		if tile.has_meta("expand_btn"):
 			var expand_node: Variant = tile.get_meta("expand_btn", null)
 			if expand_node is Control and is_instance_valid(expand_node):
@@ -1354,6 +1431,56 @@ func _update_tile_content(tile: Control, card_data: CardData, copy_uid: int = 0,
 		visual_card.set_collection_battle_mods(Global.get_card_battle_modifiers(card_data, int(copy_uid)))
 	var shading_owned := 0 if fragment_mode else 1
 	FragmentsFXScript.apply_ownership_shading(visual_card, shading_owned, fragments if fragment_mode else 0)
+
+# v196: полная настройка одного торца веера (вынесено из _update_tile_content, чтобы
+# отложенная сборка _build_pending_tile_peeks делала ровно то же самое).
+func _configure_peek_card(peek_control: Control, card_data: CardData, peek_record: Dictionary) -> void:
+	var peek_card_node: Variant = null
+	if peek_control.get_child_count() > 0:
+		peek_card_node = peek_control.get_child(peek_control.get_child_count() - 1)
+	if peek_card_node is Card and is_instance_valid(peek_card_node):
+		(peek_card_node as Card).set_meta("copy_uid", int(peek_record.get("uid", 0)))
+		(peek_card_node as Card).setup(card_data, false, false, false, clampi(int(peek_record.get("level", 1)), 1, 3))
+		(peek_card_node as Card).hide_price_and_energy = true
+		(peek_card_node as Card).price_panel_background_enabled = false
+		(peek_card_node as Card).mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_force_mouse_ignore_recursive(peek_card_node as Node)
+		(peek_card_node as Card).size = Card.CARD_SIZE
+		(peek_card_node as Card).set_process(false)
+		(peek_card_node as Card).set_process_input(false)
+		(peek_card_node as Card).modulate = Color(1.0, 1.0, 1.0, 0.92)
+
+# v196: отложенная сборка торцов веера при первичной сборке каталога — по ОДНОЙ карте торца
+# за вызов (полный Card.setup торца ~4-5 мс; раньше плитка с четырьмя торцами собиралась
+# целиком в одном кадре). Очередь _pending_peek_tiles заполняется в _create_planned_tile;
+# вызывается из _sync_inventory_chunked в бюджете кадра. Возвращает true, если шаг выполнен.
+func _build_pending_tile_peeks() -> bool:
+	while not _pending_peek_tiles.is_empty():
+		var tile: Variant = _pending_peek_tiles[0]
+		if not (tile is Control) or not is_instance_valid(tile) or not tile.has_meta("v196_pending_peeks"):
+			_pending_peek_tiles.pop_front()
+			continue
+		var pending: Dictionary = (tile as Control).get_meta("v196_pending_peeks", {})
+		var peek_nodes: Array = (tile as Control).get_meta("peek_nodes", [])
+		var extras: Array = pending.get("extras", [])
+		var next: int = int(pending.get("next", 0))
+		if next >= mini(4, extras.size()) or next >= peek_nodes.size():
+			(tile as Control).remove_meta("v196_pending_peeks")
+			_pending_peek_tiles.pop_front()
+			_apply_peek_stack_geometry(tile as Control, false)
+			continue
+		var peek_control: Variant = peek_nodes[next]
+		if peek_control is Control and is_instance_valid(peek_control):
+			_configure_peek_card(peek_control as Control, pending.get("card_data"), extras[next])
+			(peek_control as Control).visible = true
+		pending["next"] = next + 1
+		(tile as Control).set_meta("v196_pending_peeks", pending)
+		if int(pending["next"]) >= mini(4, extras.size()):
+			(tile as Control).remove_meta("v196_pending_peeks")
+			_pending_peek_tiles.pop_front()
+		_apply_peek_stack_geometry(tile as Control, false)
+		return true
+	return false
 
 # --- Сигнатура плитки (пропуск полных пересборок) ---
 # Мемоизация сигнатур на время ОДНОГО прохода синхронизации: путь обложки и
@@ -2045,7 +2172,7 @@ func _unhandled_input(event: InputEvent) -> void:
 # =====================================================================
 # ПАНЕЛЬ ДЕЙСТВИЙ
 # =====================================================================
-func _make_drag_preview_wrapper(visual: Control, grab_point: Vector2) -> Control:
+func _make_drag_preview_wrapper(visual: Control, grab_point: Vector2, cache_key: String = "") -> Control:
 	var wrapper := Control.new()
 	wrapper.set_script(DRAG_VISUAL_SCRIPT)
 	wrapper.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2062,6 +2189,9 @@ func _make_drag_preview_wrapper(visual: Control, grab_point: Vector2) -> Control
 	visual.pivot_offset = clamped
 	wrapper.visual_node = visual
 	wrapper.add_child(visual)
+	# v196: призрак из кэша — после переноса возвращается в кэш, а не освобождается с превью.
+	if not cache_key.is_empty():
+		wrapper.rehome_callback = Callable(self, "_rehome_bench_ghost").bind(cache_key)   # visual_node придёт аргументом вызова
 	return wrapper
 
 class CollectionTile extends PanelContainer:
@@ -2082,20 +2212,20 @@ class CollectionTile extends PanelContainer:
 		if int(drag_copy_uid) > 0:
 			var copy_record: Dictionary = Global.get_card_copy_record(card_data, int(drag_copy_uid))
 			var copy_level := clampi(int(copy_record.get("level", 1)), 1, 3)
-			var copy_ghost: Card = room.call("_make_bench_ghost_card", card_data, Vector2(200, 280), copy_level)
+			var copy_ghost: Card = room.call("_make_bench_ghost_card", card_data, Vector2(200, 280), copy_level, int(drag_copy_uid), true)   # v196: из кэша призраков
 			if copy_ghost != null:
 				var copy_offset := Vector2.ZERO
 				if is_instance_valid(visual_card) and visual_card.size.x > 1.0:
 					copy_offset = visual_card.get_global_rect().position - get_global_rect().position
 				var copy_grab := (at_position - copy_offset).clamp(Vector2.ZERO, copy_ghost.size)
 				copy_ghost.modulate = Color(1, 1, 1, 0.55)
-				set_drag_preview(room.call("_make_drag_preview_wrapper", copy_ghost, copy_grab))
+				set_drag_preview(room.call("_make_drag_preview_wrapper", copy_ghost, copy_grab, room.call("_bench_ghost_cache_key", card_data, int(drag_copy_uid), copy_level, Vector2(200, 280))))
 			else:
 				set_drag_preview(_empty_drag_preview())
 			if is_instance_valid(visual_card):
 				visual_card.modulate = Color(1, 1, 1, 0.5)
 			return {"type": "room_copy", "progress_key": str(card_data.get_progress_key()), "copy_uid": int(drag_copy_uid), "source_key": tile_key}
-		var ghost: Card = room.call("_make_bench_ghost_card", card_data)
+		var ghost: Card = room.call("_make_bench_ghost_card", card_data, room.BENCH_CARD_SIZE, 0, 0, true)   # v196: из кэша призраков
 		if ghost != null:
 			var drag_size := Vector2(200, 280)
 			var card_offset := Vector2.ZERO
@@ -2105,7 +2235,7 @@ class CollectionTile extends PanelContainer:
 			ghost.set_display_size(drag_size)
 			ghost.modulate = Color(1, 1, 1, 0.55)
 			var grab_point := (at_position - card_offset).clamp(Vector2.ZERO, drag_size)
-			set_drag_preview(room.call("_make_drag_preview_wrapper", ghost, grab_point))
+			set_drag_preview(room.call("_make_drag_preview_wrapper", ghost, grab_point, room.call("_bench_ghost_cache_key", card_data, 0, 0, room.BENCH_CARD_SIZE)))
 		else:
 			set_drag_preview(_empty_drag_preview())
 		if is_instance_valid(visual_card):
@@ -2242,11 +2372,11 @@ class BenchDragSource extends Control:
 				if single_data == null:
 					return null
 				var single_level: int = room.get("_bench_single_level")
-				var ghost_card: Card = room.call("_make_bench_ghost_card", single_data, room.BENCH_CARD_SIZE, single_level)
+				var ghost_card: Card = room.call("_make_bench_ghost_card", single_data, room.BENCH_CARD_SIZE, single_level, 0, true)   # v196: из кэша призраков
 				if ghost_card == null:
 					return null
 				ghost_card.modulate = Color(1, 1, 1, 0.6)
-				preview = room.call("_make_drag_preview_wrapper", ghost_card, ghost_card.size * 0.5)
+				preview = room.call("_make_drag_preview_wrapper", ghost_card, ghost_card.size * 0.5, room.call("_bench_ghost_cache_key", single_data, 0, single_level, room.BENCH_CARD_SIZE))
 			"pair_0", "pair_1":
 				var pair_index := 0 if source_kind == "pair_0" else 1
 				var pair_cards: Array[CardData] = room.get("_bench_pair")
@@ -2254,11 +2384,11 @@ class BenchDragSource extends Control:
 					return null
 				var pair_levels: Array[int] = room.get("_bench_pair_levels")
 				var pair_level := pair_levels[pair_index] if pair_index < pair_levels.size() else 1
-				var pair_ghost: Card = room.call("_make_bench_ghost_card", pair_cards[pair_index], room.BENCH_CARD_SIZE, pair_level)
+				var pair_ghost: Card = room.call("_make_bench_ghost_card", pair_cards[pair_index], room.BENCH_CARD_SIZE, pair_level, 0, true)   # v196: из кэша призраков
 				if pair_ghost == null:
 					return null
 				pair_ghost.modulate = Color(1, 1, 1, 0.6)
-				preview = room.call("_make_drag_preview_wrapper", pair_ghost, pair_ghost.size * 0.5)
+				preview = room.call("_make_drag_preview_wrapper", pair_ghost, pair_ghost.size * 0.5, room.call("_bench_ghost_cache_key", pair_cards[pair_index], 0, pair_level, room.BENCH_CARD_SIZE))
 			"assembly":
 				var assembly_data: CardData = room.get("_bench_assembly")
 				if assembly_data == null:
@@ -2404,15 +2534,25 @@ class BenchModToken extends Button:
 		modulate = Color(1, 1, 1, 1.0 if amount > 0 else 0.45)
 		visible = amount > 0 or staged_count > 0
 
+		# v196: статический кэш текстур иконок модификаторов по виду: раньше на каждый токен
+		# (их семь) и на каждый призрак переноса заново шли ResourceLoader.exists + load +
+		# генерация мипмапов (CardDatabase.texture_with_mipmaps_always). Отсутствующая иконка
+		# тоже запоминается (null), чтобы не спрашивать ресурсную систему повторно.
+	static var _modifier_icon_cache: Dictionary = {}
+
 	func _load_modifier_icon(kind: String) -> Texture2D:
+		if _modifier_icon_cache.has(kind):
+			return _modifier_icon_cache[kind]
 		var icon_path := "res://assets/Pics/Modifiers/%s/icon.png" % kind
-		if not ResourceLoader.exists(icon_path, "Texture2D"):
-			if kind == "defense_back" or kind == "defense_front":
-				var fallback_path := "res://assets/Pics/Modifiers/defense/icon.png"
-				if ResourceLoader.exists(fallback_path, "Texture2D"):
-					return CardDatabase.texture_with_mipmaps_always(load(fallback_path) as Texture2D)
-			return null
-		return CardDatabase.texture_with_mipmaps_always(load(icon_path) as Texture2D)
+		var icon_texture: Texture2D = null
+		if ResourceLoader.exists(icon_path, "Texture2D"):
+			icon_texture = CardDatabase.texture_with_mipmaps_always(load(icon_path) as Texture2D)
+		elif kind == "defense_back" or kind == "defense_front":
+			var fallback_path := "res://assets/Pics/Modifiers/defense/icon.png"
+			if ResourceLoader.exists(fallback_path, "Texture2D"):
+				icon_texture = CardDatabase.texture_with_mipmaps_always(load(fallback_path) as Texture2D)
+		_modifier_icon_cache[kind] = icon_texture
+		return icon_texture
 
 const _BENCH_BUY_TITLES: Dictionary = {
 	"defense_front": "front_defense_boost",
@@ -2446,8 +2586,24 @@ func _card_level_by_key(key: String) -> int:
 		return 1
 	return clampi(int(copy_record.get("level", 1)), 1, 3)
 
-func _make_bench_ghost_card(card_data: CardData, display_size: Vector2 = BENCH_CARD_SIZE, level: int = 0) -> Card:
+func _make_bench_ghost_card(card_data: CardData, display_size: Vector2 = BENCH_CARD_SIZE, level: int = 0, copy_uid: int = 0, cached: bool = false) -> Card:
+	# v196: КЭШ призрака — static _bench_ghost_cache по ключу «progress_key|uid|level|size».
+	# Призрак строится (полный Card.setup) ОДИН раз и переиспользуется: раньше на каждый
+	# драг карты он строился заново и тащил за собой шейдеры, глянец и маску. Из кэша
+	# берут только пути переноса (cached = true); анимации перелёта получают собственные
+	# копии (они освобождаются после анимации). При смене копии/уровня/размера ключ другой.
+	var cache_key := _bench_ghost_cache_key(card_data, copy_uid, level, display_size) if cached else ""
+	if not cache_key.is_empty():
+		var cached_ghost: Card = _bench_ghost_cache.get(cache_key)
+		if cached_ghost != null:
+			_bench_ghost_cache.erase(cache_key)
+			_bench_ghost_order.erase(cache_key)
+			if is_instance_valid(cached_ghost):
+				cached_ghost.modulate = Color(1, 1, 1, 1)
+				cached_ghost.set_display_size(display_size)
+				return cached_ghost
 	var ghost := Card.new()
+	ghost.ghost_mode = true   # v196: облегчённый призрак — без глянца панелей, шейдеров звёзд и clip-маски арта
 	ghost.hide_price_and_energy = true
 	ghost.price_panel_background_enabled = false
 	ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2471,6 +2627,48 @@ func _make_bench_ghost_card(card_data: CardData, display_size: Vector2 = BENCH_C
 	_force_mouse_ignore_recursive(ghost)
 	ghost.set_display_size(display_size)
 	return ghost
+
+# v196: ключ кэша призраков — «progress_key|uid|level|size».
+func _bench_ghost_cache_key(card_data: CardData, copy_uid: int, level: int, display_size: Vector2) -> String:
+	if card_data == null:
+		return ""
+	# level == 0 означает «текущий отображаемый уровень» — в ключ входит его фактическое значение,
+	# чтобы после повышения уровня карты призрак построился заново, а не брался из кэша.
+	var effective_level := level if level > 0 else clampi(Global.get_card_display_level(card_data), 1, 3)
+	return "%s|%d|%d|%s" % [str(card_data.get_progress_key()), copy_uid, effective_level, "%.0fx%.0f" % [display_size.x, display_size.y]]
+
+# v196: призрак после переноса возвращается в кэш (вызовется из обёртки DragVisual в конце
+# драга: Godot удаляет превью переноса вместе с дочерними узлами, поэтому призрак заранее
+# отсоединяется от обёртки и переезжает в держатель вне дерева). Предел — BENCH_GHOST_CACHE_LIMIT
+# записей, самая старая запись освобождается.
+static var _bench_ghost_cache: Dictionary = {}
+static var _bench_ghost_order: Array[String] = []
+static var _bench_ghost_holder: Node = null
+const BENCH_GHOST_CACHE_LIMIT := 24
+
+func _rehome_bench_ghost(ghost: Card, cache_key: String) -> void:
+	_bench_ghost_cache_put(ghost, cache_key)
+
+static func _bench_ghost_cache_put(ghost: Card, cache_key: String) -> void:
+	if cache_key.is_empty() or ghost == null or not is_instance_valid(ghost):
+		return
+	if _bench_ghost_holder == null or not is_instance_valid(_bench_ghost_holder):
+		_bench_ghost_holder = Node.new()
+		_bench_ghost_cache.clear()
+		_bench_ghost_order.clear()
+	if ghost.get_parent() != null:
+		ghost.get_parent().remove_child(ghost)
+	ghost.modulate = Color(1, 1, 1, 1)
+	ghost.visible = true
+	_bench_ghost_holder.add_child(ghost)
+	_bench_ghost_cache[cache_key] = ghost
+	_bench_ghost_order.append(cache_key)
+	while _bench_ghost_order.size() > BENCH_GHOST_CACHE_LIMIT:
+		var oldest_key: String = _bench_ghost_order.pop_front()
+		var oldest: Card = _bench_ghost_cache.get(oldest_key)
+		_bench_ghost_cache.erase(oldest_key)
+		if oldest != null and is_instance_valid(oldest):
+			oldest.queue_free()
 
 func _force_mouse_ignore_recursive(node: Node) -> void:
 	if node is Control:

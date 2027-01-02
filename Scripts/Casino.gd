@@ -154,6 +154,8 @@ signal closed
 const UiStyle := preload("res://Scripts/UiStyle.gd")
 const TEAM_DATABASE := preload("res://Scripts/TeamDatabase.gd")
 
+const CardCatalogGridScript := preload("res://Scripts/CardCatalogGrid.gd")   # v193: сетка карт с ленивой сборкой
+
 const SAFE_EVERY_ROUNDS := 5
 # v95: награда фишками — ЕДИНЫЕ константы в Global.gd (бой показывает ту же сумму
 # на экране результата). По отзыву фишек давали слишком мало: было 8+4×раунд.
@@ -983,7 +985,12 @@ func _refresh_screen_theme() -> void:
 		_picker_dirty = true
 		_picker_slots_signature = ""
 		_refresh_all()
-		ThemeManager.apply(self)
+		# v194: второй проход ThemeManager.apply перенесён в конец _do_refresh_all —
+		# пересборка экрана теперь отложена, докраска выполняется ПОСЛЕ неё.
+		_theme_pass_after_refresh = true
+
+# v188: «папки магазинов уже созданы» — раз за запуск (см. _ensure_shop_media_folders).
+static var _shop_media_folders_ensured := false
 
 # v93: СОЗДАНИЕ ПАПОК-СЛОТОВ картинок и звуков забега. Папки появляются
 # сами при первом заходе в ЗАБЕГ (в редакторе/при запуске из папки проекта):
@@ -992,6 +999,9 @@ func _refresh_screen_theme() -> void:
 # кладётся короткий README, чтобы было видно, что туда класть. Причинённые
 # папки не трогаются; в экспортированной сборке создание просто пропускается.
 func _ensure_shop_media_folders() -> void:
+		# v188: папки-слоты магазинов создаётся раз за запуск (static-флаг): раньше — при каждом заходе в ЗАБЕГ.
+		if _shop_media_folders_ensured:
+			return
 		var pic_folder_kinds: Array = [
 				"chips", "safe",
 				"flirt", "talisman", "dice", "discount", "inventory",
@@ -1025,6 +1035,7 @@ func _ensure_shop_media_folders() -> void:
 				_ensure_media_folder("res://assets/Sounds/sfx/shop_%s" % str(kind_value), sound_note)
 		# v119: ЧИСТКА НЕИСПОЛЬЗУЕМЫХ ПАПОК МАГАЗИНА — см. функцию ниже.
 		_cleanup_legacy_shop_folders()
+		_shop_media_folders_ensured = true   # v188
 
 # v119: ЧИСТКА ПАПОК МАГАЗИНА, которые игра больше НЕ читает:
 # 1) старые ПЛОСКИЕ папки v93-v110 (assets/Pics/Shop/<товар> — до деления на
@@ -1749,36 +1760,48 @@ func _run_picker_pool() -> Array[CardData]:
 
 func _populate_run_picker() -> void:
 		if _picker_grid == null:
-				return
-		for child in _picker_grid.get_children():
-				_picker_grid.remove_child(child)
-				child.queue_free()
-		for card_data in _run_picker_pool():
-				var card := Card.new()
-				card.hide_price_and_energy = true
-				# v161: уровень и обложка плитки — ВЫБРАННОЙ копии (ПКМ-меню), как в
-				# пикере перед обычной битвой; без выбора — прежний вид карты.
-				var tile_uid := _run_picker_selected_uid(card_data)
-				var tile_main_uid := maxi(0, Global.get_main_copy_uid(card_data))
-				if tile_uid > 0 and tile_uid != tile_main_uid:
-						card.set_meta("copy_uid", tile_uid)
-				card.setup(card_data, false, false, false, _run_picker_tile_level(card_data))
-				card.price_panel_background_enabled = false
-				# v176: плитка — размер ОБЩЕЙ раскладки (заполняет ширину колонки).
-				card.set_display_size(_picker_tile_size)
-				card.set_meta("picker_card_data", card_data)
-				# v120: при наведении (выделении) карты видно, КАКИЕ КЛАССЫ она
-				# сможет выбрать (привязка классов к перкам — см. _class_required_traits).
-				card.tooltip_text = _picker_classes_tip(card_data)
-				card.modulate = Color(1.0, 1.0, 1.0, 1.0) if _run_picker_selected.has(card_data) else Color(1.0, 1.0, 1.0, 0.72)
-				var picked_data := card_data
-				var picked_card := card
-				card.pressed.connect(func(_emitted_card: Card) -> void:
-						_run_picker_toggle(picked_data, picked_card)
-				)
-				# v161: ПКМ по плитке — МЕНЮ ВЫБОРА КОПИИ (как перед обычной битвой).
-				card.preview_show.connect(_on_run_picker_preview_show.bind(card, card_data))
-				_picker_grid.add_child(card)
+			return
+		var pool: Array = _run_picker_pool()
+		# v193: ленивая сборка сетки (Scripts/CardCatalogGrid.gd): за один кадр — заглушки
+		# ФИНАЛЬНОГО размера с тоном выбранной/невыбранной карты, настоящие Card — по бюджету
+		# кадра; при пересборке плитки с той же сигнатурой контента не пересоздаются.
+		var build_stub := func(card_data: CardData) -> Control:
+			var stub: Control = CardCatalogGridScript.make_stub(_picker_tile_size, LocX.t(str(card_data.title)), 13, true)
+			stub.modulate = Color(1.0, 1.0, 1.0, 1.0) if _run_picker_selected.has(card_data) else Color(1.0, 1.0, 1.0, 0.72)
+			return stub
+		var build_tile := func(card_data: CardData) -> Control:
+			var card := Card.new()
+			card.hide_price_and_energy = true
+			# v161: уровень и обложка плитки — ВЫБРАННОЙ копии (ПКМ-меню), как в
+			# пикере перед обычной битвой; без выбора — прежний вид карты.
+			var tile_uid := _run_picker_selected_uid(card_data)
+			var tile_main_uid := maxi(0, Global.get_main_copy_uid(card_data))
+			if tile_uid > 0 and tile_uid != tile_main_uid:
+				card.set_meta("copy_uid", tile_uid)
+			card.setup(card_data, false, false, false, _run_picker_tile_level(card_data))
+			# v188: плитка пикера — декоративная: не слушает кадры, физику и ввод.
+			card.set_process(false)
+			card.set_physics_process(false)
+			card.set_process_input(false)
+			card.price_panel_background_enabled = false
+			# v176: плитка — размер ОБЩЕЙ раскладки (заполняет ширину колонки).
+			card.set_display_size(_picker_tile_size)
+			card.set_meta("picker_card_data", card_data)
+			# v120: при наведении (выделении) карты видно, КАКИЕ КЛАССЫ она
+			# сможет выбрать (привязка классов к перкам — см. _class_required_traits).
+			card.tooltip_text = _picker_classes_tip(card_data)
+			card.modulate = Color(1.0, 1.0, 1.0, 1.0) if _run_picker_selected.has(card_data) else Color(1.0, 1.0, 1.0, 0.72)
+			var picked_data := card_data
+			var picked_card := card
+			card.pressed.connect(func(_emitted_card: Card) -> void:
+				_run_picker_toggle(picked_data, picked_card)
+			)
+			# v161: ПКМ по плитке — МЕНЮ ВЫБОРА КОПИИ (как перед обычной битвой).
+			card.preview_show.connect(_on_run_picker_preview_show.bind(card, card_data))
+			return card
+		var tile_signature := func(card_data: CardData) -> String:
+			return "%s|%d|%d|%d" % [card_data.get_progress_key(), _run_picker_selected_uid(card_data), _run_picker_tile_level(card_data), Global.get_owned_card_count(card_data)]
+		CardCatalogGridScript.populate(_picker_grid, pool, build_stub, build_tile, tile_signature)
 
 # v120: ТЕКСТ ПОДСКАЗКИ КЛАССОВ для выбора карт ПЕРЕД забегом: при
 # наведении на карту в окне выбора видно, какие классы она МОЖЕТ выбрать
@@ -5572,6 +5595,8 @@ func _wear_banner_suffix(result: Dictionary) -> String:
 		return LocX.t("casino_wear_note") % ", ".join(wear_parts)
 
 func _handle_casino_result(result: Dictionary) -> void:
+		# v189: результат боя получен — отложенные сохранения пишутся сразу.
+		Global.flush_pending_saves()
 		# v98: КАЗИНО (отдельный режим) — своя обработка результата:
 		# ставка уже списана при старте, ПОБЕДА возвращает ставку ×2.
 		if str(result.get("kind", "")) == "casino_mode":
@@ -9863,10 +9888,8 @@ func _team_special_enemy_ids() -> Array[String]:
 		return ids
 
 func _enemy_card_by_id(enemy_id: String) -> CardData:
-		for enemy_data in CardDatabase.get_enemy_cards(true):
-				if enemy_data != null and str(enemy_data.database_id) == enemy_id:
-						return enemy_data
-		return null
+		# v188: поиск по словарю каталога CardDatabase вместо перебора всех карт врага.
+		return CardDatabase.get_enemy_card_by_id(enemy_id)
 
 func _enemy_stats_for(enemy_ids: Array, enemy_scale: float, mod_levels: Dictionary, enemy_perks: Dictionary = {}) -> Dictionary:
 		var atk_mod := float(mod_levels.get("enemy_attack", 0.0)) * 0.25
@@ -10068,7 +10091,22 @@ func _clear_banner() -> void:
 		if _banner_overlay != null and is_instance_valid(_banner_overlay):
 				_banner_overlay.visible = false
 
+# v194: очередь обновления экрана — _refresh_all только ставит флаг; тело выполняется
+# ОДИН раз за кадр (call_deferred), даже если за кадр его попросили несколько раз
+# (покупка, дроп предмета, миграция — раньше каждое обращение пересобирало экран синхронно).
+var _refresh_all_queued: bool = false
+# v194: флаг докраски темы ПОСЛЕ отложенной пересборки (ставит _refresh_screen_theme;
+# сбрасывается в конце _do_refresh_all).
+var _theme_pass_after_refresh: bool = false
+
 func _refresh_all() -> void:
+		if _refresh_all_queued:
+			return
+		_refresh_all_queued = true
+		call_deferred("_do_refresh_all")
+
+func _do_refresh_all() -> void:
+		_refresh_all_queued = false
 		# v114: миграция старого забега (сейв до v114) на НОВУЮ систему классов:
 		# старые классы (шулер/бандит/ассасин/мистик) переводятся в новые,
 		# специализации выдаются картам, каждому классу с картами — 2 очка перков.
@@ -10079,6 +10117,12 @@ func _refresh_all() -> void:
 		# своё): старый забег конвертируется при первом показе экрана.
 		_ensure_card_trees(Global.casino_run)
 		_refresh_run_tab()
+		# v194: докраска темы после пересборки (перенесена из _refresh_screen_theme:
+		# пересборка теперь отложена, а ThemeManager.apply карты пропускает — плитки
+		# запекают цвета темы при постройке).
+		if _theme_pass_after_refresh:
+			_theme_pass_after_refresh = false
+			ThemeManager.apply(self)
 
 # v158: Миграция на объединённый класс: карты «криптограбителя» (robber)
 # переходят в класс «дамагер» (деревья объединены); взятые rob-перки

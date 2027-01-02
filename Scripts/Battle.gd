@@ -114,9 +114,12 @@ const TEAM_DATABASE_SCRIPT = preload("res://Scripts/TeamDatabase.gd")
 const UiStyle = preload("res://Scripts/UiStyle.gd")
 
 class TongueEffectIcon extends TextureRect:
+				static var _icon_cache: Texture2D = null   # v188: иконка грузится ОДИН раз за запуск (load был в _ready каждого значка)
 				func _ready() -> void:
 						name = "BattleTongueEffect"
-						texture = load("res://assets/CardIcons/tongue_effect.png") as Texture2D
+						if _icon_cache == null:
+							_icon_cache = load("res://assets/CardIcons/tongue_effect.png") as Texture2D
+						texture = _icon_cache
 						expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 						stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 						custom_minimum_size = Vector2(16.0, 16.0)
@@ -234,6 +237,10 @@ var hand: Hand
 var enemy_hand_box: HBoxContainer
 # v29: счётчик оставшихся карт противника (рука + колода).
 var _enemy_cards_left_label: Label = null
+# v188: рубашка руки врага (кэш на бой) и ПУЛ панелей руки — см. _update_enemy_hand_ui.
+var _enemy_card_back_path: String = ""
+var _enemy_card_back_texture: Texture2D = null
+var _enemy_hand_panel_pool: Array[Panel] = []
 # v179: ВЫЖИВАНИЕ — состояние бесконечной битвы (см. шапку файла).
 var _survival_active := false
 var _survival_phase := 1              # текущая фаза (1 = по 1 карте за ход)
@@ -300,6 +307,7 @@ const CASINO_SUMMON_FIRST_SCALE := 0.6
 # (отзыв: полный хил всех трёх зон был втрое сильнее обычного лечения
 # одной зоны; теперь каждая зона получает 75%, суммарно 2.25×).
 const CASINO_HEAL_ALL_ZONES_SCALE := 0.75
+const BattleRulesScript := preload("res://Scripts/BattleRules.gd")   # v190: ядро правил боя — бой и прогноз зовут одни функции
 # v90: КАЗИНО В БОЮ УДАЛЕНО — ставки больше нет в обычном бою: казино
 # (забег) снова ОТДЕЛЬНЫЙ режим главного меню. Тестовый чит ownb остался.
 var _ownb_buffer := ""
@@ -1113,9 +1121,9 @@ func _casino_source_heal_count(card: Card) -> int:
 func _casino_shield_absorb(defender: Card, _zone: String) -> bool:
 	if not is_instance_valid(defender):
 		return false
-	if not _casino_card_perk(defender, "shield"):
-		return false
-	if _casino_shield_used.has(defender):
+	# v191: условие щита (перк + ещё не потрачен) — единое правило BattleRules.shield_absorbs;
+	# прогноз считает его без побочных эффектов, бой здесь выполняет их (статус, журнал, звук).
+	if not BattleRulesScript.shield_absorbs(_rules_card_state(defender)):
 		return false
 	_casino_shield_used[defender] = true
 	defender.set_status(LocX.t("casino_shield_blocked"), Color(0.55, 0.8, 1.0))
@@ -1930,6 +1938,7 @@ func _get_blockers_for(e_idx: int) -> Array[Card]:
 				for p_slot in player_slots:
 						var p: Card = p_slot.current_card
 						if p == null: continue
+						if p.stun_turns > 0: continue   # v196: застаненная карта игрока не нейтрализует врага (связи сняты станом)
 						for zone_variant in p.connections.keys():
 							if int(p.connections[zone_variant]) != e_idx:
 								continue
@@ -2353,52 +2362,8 @@ func _create_flank_attack(source: Card, target: Card) -> bool:
 
 
 func _get_defense_modifiers(card: Card) -> Dictionary:
-				var taken := {
-						"front": _combat_value("single_front_taken", 1.0),
-						"top": _combat_value("single_top_taken", 0.75),
-						"back": _combat_value("single_back_taken", 1.5)
-				}
-				var atk := 1.0
-				var has_front: bool = card.connections.has("front")
-				var has_top: bool = card.connections.has("top")
-				var has_back: bool = card.connections.has("back")
-				var count := int(has_front) + int(has_top) + int(has_back)
-				if count == 0:
-						return {"atk": atk, "taken": taken}
-				if count == 1:
-						if has_front: atk = _combat_value("single_front_attack", 1.0)
-						elif has_top: atk = _combat_value("single_top_attack", 0.75)
-						elif has_back: atk = _combat_value("single_back_attack", 1.5)
-				elif count == 2:
-						if has_front and has_top:
-							atk = _combat_value("front_top_attack", 1.25)
-							taken = {
-								"front": _combat_value("front_top_front_taken", 1.0),
-								"top": _combat_value("front_top_top_taken", 1.0),
-								"back": _combat_value("front_top_back_taken", 1.0)
-							}
-						elif has_top and has_back:
-							atk = _combat_value("top_back_attack", 1.75)
-							taken = {
-								"front": _combat_value("top_back_front_taken", 1.0),
-								"top": _combat_value("top_back_top_taken", 1.5),
-								"back": _combat_value("top_back_back_taken", 1.5)
-							}
-						elif has_front and has_back:
-							atk = _combat_value("front_back_attack", 2.0)
-							taken = {
-								"front": _combat_value("front_back_front_taken", 1.5),
-								"top": _combat_value("front_back_top_taken", 0.75),
-								"back": _combat_value("front_back_back_taken", 1.5)
-							}
-				else:
-						atk = _combat_value("front_top_back_attack", 3.0)
-						taken = {
-							"front": _combat_value("triple_front_taken", 1.5),
-							"top": _combat_value("triple_top_taken", 1.5),
-							"back": _combat_value("triple_back_taken", 1.5)
-						}
-				return {"atk": atk, "taken": taken}
+	# v190: обёртка — правило описано один раз в BattleRules.defense_modifiers (без обращения к Card).
+	return BattleRulesScript.defense_modifiers(card.connections, _combat_balance())
 
 func _get_pooled_line() -> Line2D:
 				var line: Line2D
@@ -3057,19 +3022,15 @@ func _format_damage_value(value: float) -> String:
 				return "%.2f" % value
 
 func _calculate_damage_breakdown(base_damage: float, steps: Array) -> Dictionary:
-				var running_value := maxf(0.0, base_damage)
-				var formula_lines: Array[String] = [LocX.t("base_s") % _format_damage_value(running_value)]
-				for step in steps:
-						var previous_value := running_value
-						var multiplier := float(step.get("multiplier", 1.0))
-						var raw_value := previous_value * multiplier
-						var round_after := bool(step.get("floor_after", true))
-						running_value = float(floori(raw_value)) if round_after else raw_value
-						var label := str(step.get("label", LocX.t("modifier")))
-						var rounding_note := LocX.t("rounded_down") if round_after else ""
-						formula_lines.append("%s: %s × %s = %s%s" % [label, _format_damage_value(previous_value), _format_damage_value(multiplier), _format_damage_value(running_value), rounding_note])
-				var final_amount := maxi(0, floori(running_value))
-				return {"amount": final_amount, "formula": "\n".join(formula_lines)}
+	# v190: обёртка — тело перенесено дословно в BattleRules.calculate_damage.
+	return BattleRulesScript.calculate_damage(base_damage, steps)
+
+# v190: раздел combat баланса (GameData/game_balance.cfg) — вход для правил BattleRules.
+func _combat_balance() -> Dictionary:
+	if not is_instance_valid(Global):
+		return {}
+	var combat: Variant = Global.game_balance.get("combat", {})
+	return combat if combat is Dictionary else {}
 
 func _damage_card_name(card: Card) -> String:
 				if not is_instance_valid(card) or card.data == null:
@@ -3270,6 +3231,16 @@ func _refresh_tongue_icons() -> void:
 						if is_instance_valid(card.effects_row):
 							card._refresh_effects_panel()
 
+# v192: КЭШ ПРОГНОЗА. Ключ — подпись состояния стола (_forecast_board_signature) + вид прогноза +
+# id карты/врага. Пока подпись та же, пересчёт не повторяется (перетаскивание по тем же зонам,
+# смена выделения, Alt). Сброс — ТОЛЬКО в _clear_interaction_forecast; _clear_combat_forecast кэш
+# НЕ трогает: она лишь снимает подсветку с карт, состояние стола не меняет, и «залипнуть» нечему —
+# любое изменение стола меняет подпись и попадает в другой ключ.
+var _forecast_cache: Dictionary = {}
+var _forecast_snapshot_signature: String = ""
+var _forecast_snapshot: Dictionary = {}
+const FORECAST_CACHE_LIMIT: int = 1024
+
 func _clear_combat_forecast() -> void:
 				for card in _forecasted_cards:
 						if is_instance_valid(card):
@@ -3309,8 +3280,12 @@ func _refresh_combat_forecast() -> void:
 						_update_all_combat_forecasts()
 
 func _clear_interaction_forecast() -> void:
-				_interaction_forecast_key = ""
-				_clear_combat_forecast()
+	_interaction_forecast_key = ""
+	# v192: сброс кэша прогноза и клона стола (здесь и только здесь — см. комментарий у _forecast_cache).
+	_forecast_cache.clear()
+	_forecast_snapshot.clear()
+	_forecast_snapshot_signature = ""
+	_clear_combat_forecast()
 
 func preview_interaction_forecast(source: Card, target: Card, zone: String, action_type: String, drag_visual: Card = null) -> void:
 				if not is_instance_valid(drag_visual) and is_instance_valid(source) and is_instance_valid(source._active_drag_preview):
@@ -3438,120 +3413,458 @@ func _get_player_slot_for_card(card: Card) -> bool:
 							return true
 				return false
 
-func _forecast_initial_state(card: Card) -> Dictionary:
-				var state := {
-						"top": card.current_top,
-						"front": card.current_front,
-						"back": card.current_back,
-						"dirty_top": card.is_dirty_top,
-						"dirty_front": card.is_dirty_front,
-						"dirty_back": card.is_dirty_back,
-						"water_shield_front": card.is_water_shield_front,
-						"water_shield_back": card.is_water_shield_back,
-						"dead": false
-				}
-				# Treatment is resolved before enemy attacks in the real combat phase.
+# v191: СНИМОК КАРТЫ ДЛЯ ПРАВИЛ — обычный словарь без Card со всеми входами правил урона, контратаки,
+# лечения и фланга (BattleRules). Бой строит его на момент удара, прогноз — один раз на подпись стола
+# (_forecast_board_snapshot). Месть за стан считается здесь же правилом BattleRules.stun_revenge_multiplier.
+func _rules_card_state(card: Card) -> Dictionary:
+	if not is_instance_valid(card) or card.data == null:
+		return {}
+	var is_enemy := card.is_enemy_card
+	var traits: Array = card.data.card_traits
+	var modifiers: Dictionary = _get_defense_modifiers(card)
+	var stunner_id := 0
+	if is_instance_valid(card.grudge_stunner):
+		stunner_id = card.grudge_stunner.get_instance_id()
+	# v116: «ЗАРЯД» (дамагер) — копится до 3 ходов без атак карты.
+	var charge_turns := 0
+	if _casino_card_perk(card, "charge_strike"):
+		charge_turns = mini(3, maxi(0, int(card.get_meta("casino_charge_turns", 0))))
+	var state := {
+		"id": card.get_instance_id(),
+		"enemy": is_enemy,
+		"on_board": card.is_on_board,
+		"attack": card.current_attack,
+		"defense": card.current_defense,
+		"top": card.current_top, "front": card.current_front, "back": card.current_back,
+		"def_top": card.data.def_top, "def_front": card.data.def_front, "def_back": card.data.def_back,
+		"dirty_top": card.is_dirty_top, "dirty_front": card.is_dirty_front, "dirty_back": card.is_dirty_back,
+		"ws_front": card.is_water_shield_front, "ws_back": card.is_water_shield_back,
+		"hardcore": traits.has(CardData.CardTrait.HARDCORE),
+		"bushes": traits.has(CardData.CardTrait.BUSHES),
+		"monster": traits.has(CardData.CardTrait.MONSTER),
+		"booby": traits.has(CardData.CardTrait.BOOBY_TRAPS),
+		"raised": traits.has(CardData.CardTrait.RAISED_DEFENSE),
+		"multi_def": _is_multi_def_card(card),
+		"max_attacks": _trait_max_attacks(card.data),
+		"stun_turns": card.stun_turns,
+		"kill_factor": _kill_bonus_counter_factor(card),
+		"atk_mod": float(modifiers["atk"]),
+		"taken": modifiers["taken"],
+		"dmg_cut": _casino_card_number(card, "dmg_cut"),
+		# v114: крит и усиление контратаки — только в бою забега и только у карт игрока.
+		"crit_active": Global.casino_battle_active and not is_enemy,
+		"crit_bonus": _casino_card_number(card, "crit_bonus"),
+		"crit_mult": _casino_card_number(card, "crit_mult"),
+		"counter_mult": _casino_card_number(card, "counter_mult"),
+		"charge_turns": charge_turns,
+		"vs_high_hp": _casino_card_number(card, "vs_high_hp"),
+		"same_target_bonus": int(_casino_card_number(card, "same_target_bonus")),
+		"diff_target_bonus": int(_casino_card_number(card, "diff_target_bonus")),
+		"shield_perk": _casino_card_perk(card, "shield"),
+		"shield_used": _casino_shield_used.has(card),
+		"multi_spread": _casino_card_perk(card, "multi_spread"),
+		"heal_mult": _casino_card_number(card, "heal_mult"),
+		"heal_bonus": _casino_card_number(card, "heal_bonus"),
+		"heal_gift": _casino_card_number(card, "heal_gift"),
+		"heal_inspire": _casino_card_number(card, "heal_inspire"),
+		"heal_all_zones": _healer_heals_all_zones(card),
+		"flank_power": _casino_card_perk(card, "flank_power"),
+		"stun_revenge": BattleRulesScript.stun_revenge_multiplier(int(card.get_meta("casino_stun_revenge_turn", -1)), turn, bool(_casino_modifiers().get("casino_stun_soft", false))),
+		"is_enraged": card.is_enraged,
+		"stunner_id": stunner_id,
+		"kill_bonus_attack": int(card.get_meta("kill_bonus_attack", 0)),
+		"connections": card.connections.duplicate(),
+		"auto_locked": card.auto_locked.duplicate()
+	}
+	return state
+
+# v192: ПОДПИСЬ СОСТОЯНИЯ СТОЛА — всё, от чего зависит прогноз: ход, выделенная карта, флаг Alt,
+# настройка «прогноз по умолчанию», КЛЮЧ интерактивного прогноза (иначе при возврате к прежнему
+# состоянию залип бы чужой результат), модификаторы боя; по каждой карте стола — id, атака/HP/
+# верх/перёд/тыл, стан, ярость и её источник, износ зон, водяные щиты, метка «+атака»
+# (kill_bonus_attack), потраченный щит забега, связи защиты и авто-связи; затем связи лечения
+# и флангов. Изменилось хоть что-то — иная подпись → иной ключ кэша (_forecast_cache).
+func _forecast_board_signature() -> String:
+				var parts: PackedStringArray = []
+				parts.append("t%d" % turn)
+				parts.append("s%d" % (selected_card.get_instance_id() if is_instance_valid(selected_card) else 0))
+				parts.append("a%d" % int(_alt_forecast_active))
+				parts.append("f%d" % int(_casino_forecast_default()))
+				parts.append("k%s" % _interaction_forecast_key)
+				parts.append("m%d" % _casino_modifiers().hash())
+				for slot in player_slots:
+					if is_instance_valid(slot) and is_instance_valid(slot.current_card):
+						parts.append(_forecast_card_signature(slot.current_card))
+				for slot in enemy_slots:
+					if is_instance_valid(slot) and is_instance_valid(slot.current_card):
+						parts.append(_forecast_card_signature(slot.current_card))
 				for connection in heal_connections:
-						var source: Card = connection.get("source")
-						var target: Card = connection.get("target")
-						if not is_instance_valid(source) or not is_instance_valid(target):
+					var heal_source: Card = connection.get("source")
+					var heal_target: Card = connection.get("target")
+					parts.append("h%d:%d:%s:%d" % [heal_source.get_instance_id() if is_instance_valid(heal_source) else 0, heal_target.get_instance_id() if is_instance_valid(heal_target) else 0, str(connection.get("type", "")), int(bool(connection.get("is_reverse", false)))])
+				for connection in flank_connections:
+					var flank_source: Card = connection.get("source")
+					var flank_target: Card = connection.get("target")
+					parts.append("g%d:%d" % [flank_source.get_instance_id() if is_instance_valid(flank_source) else 0, flank_target.get_instance_id() if is_instance_valid(flank_target) else 0])
+				return "|".join(parts)
+
+# v192: подпись одной карты стола (см. _forecast_board_signature).
+func _forecast_card_signature(board_card: Card) -> String:
+				var connection_parts: PackedStringArray = []
+				for zone_value in board_card.connections.keys():
+					connection_parts.append("%s%d" % [str(zone_value), int(board_card.connections[zone_value])])
+				var lock_parts: PackedStringArray = []
+				for lock_key in board_card.auto_locked.keys():
+					if bool(board_card.auto_locked[lock_key]):
+						lock_parts.append(str(lock_key))
+				var database_id := ""
+				if board_card.data != null:
+					database_id = str(board_card.data.database_id)
+				return "%d|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%s|%s" % [
+					board_card.get_instance_id(), database_id, int(board_card.is_on_board),
+					board_card.current_attack, board_card.current_defense,
+					board_card.current_top, board_card.current_front, board_card.current_back,
+					board_card.stun_turns, int(board_card.is_enraged),
+					board_card.grudge_stunner.get_instance_id() if is_instance_valid(board_card.grudge_stunner) else 0,
+					int(board_card.is_dirty_top), int(board_card.is_dirty_front), int(board_card.is_dirty_back),
+					int(board_card.is_water_shield_front), int(board_card.is_water_shield_back),
+					int(board_card.get_meta("kill_bonus_attack", 0)), int(_casino_shield_used.has(board_card)),
+					",".join(connection_parts), ",".join(lock_parts)
+				]
+
+# v192: КЛОН СОСТОЯНИЯ СТОЛА для правил прогноза: cards — снимки карт (Battle._rules_card_state,
+# обычные словари без Card), nodes — id → Card (только найти карту по id), порядок слотов,
+# связи лечения/фланга по id, раздел combat баланса. Перестраивается лишь при смене подписи;
+# правила считаются на нём (BattleRules внутрь Card не смотрит).
+func _forecast_board_snapshot() -> Dictionary:
+				var signature := _forecast_board_signature()
+				if signature == _forecast_snapshot_signature and not _forecast_snapshot.is_empty():
+					return _forecast_snapshot
+				var cards: Dictionary = {}
+				var nodes: Dictionary = {}
+				var player_order: Array[int] = []
+				for slot in player_slots:
+					var player_card: Card = slot.current_card if is_instance_valid(slot) else null
+					var player_id: int = player_card.get_instance_id() if is_instance_valid(player_card) else 0
+					player_order.append(player_id)
+					if is_instance_valid(player_card):
+						cards[player_id] = _rules_card_state(player_card)
+						nodes[player_id] = player_card
+				var enemy_order: Array[int] = []
+				for slot in enemy_slots:
+					var enemy_card: Card = slot.current_card if is_instance_valid(slot) else null
+					var enemy_id: int = enemy_card.get_instance_id() if is_instance_valid(enemy_card) else 0
+					enemy_order.append(enemy_id)
+					if is_instance_valid(enemy_card):
+						cards[enemy_id] = _rules_card_state(enemy_card)
+						nodes[enemy_id] = enemy_card
+				var heals: Array[Dictionary] = []
+				for connection in heal_connections:
+					var heal_source: Card = connection.get("source")
+					var heal_target: Card = connection.get("target")
+					if not is_instance_valid(heal_source) or not is_instance_valid(heal_target):
+						continue
+					heals.append({"source": heal_source.get_instance_id(), "target": heal_target.get_instance_id(), "zone": str(connection.get("type", "")), "reverse": bool(connection.get("is_reverse", false))})
+				var flanks: Array[Dictionary] = []
+				for connection in flank_connections:
+					var flank_source: Card = connection.get("source")
+					var flank_target: Card = connection.get("target")
+					if not is_instance_valid(flank_source) or not is_instance_valid(flank_target):
+						continue
+					flanks.append({"source": flank_source.get_instance_id(), "target": flank_target.get_instance_id()})
+				var snapshot := {"signature": signature, "cards": cards, "nodes": nodes, "player_order": player_order, "enemy_order": enemy_order, "heals": heals, "flanks": flanks, "balance": _combat_balance(), "group_defenders": _forecast_group_defenders(cards, player_order, enemy_order)}
+				_forecast_snapshot = snapshot
+				_forecast_snapshot_signature = signature
+				return snapshot
+
+# v192: снимок карты из клона (пустой словарь — карты нет на столе).
+func _forecast_card_state(snapshot: Dictionary, card: Card) -> Dictionary:
+				if not is_instance_valid(card):
+					return {}
+				var cards: Dictionary = snapshot["cards"]
+				if not cards.has(card.get_instance_id()):
+					return {}
+				var card_state: Dictionary = cards[card.get_instance_id()]
+				return card_state
+
+# v192: запись в кэш прогноза (при переполнении просто очищаем — записи пересчитываются быстро).
+func _forecast_store(cache_key: String, value: Dictionary) -> void:
+				if _forecast_cache.size() >= FORECAST_CACHE_LIMIT:
+					_forecast_cache.clear()
+				_forecast_cache[cache_key] = value
+
+# Блокирующие врага enemy_idx — id карт по КЛОНУ (зеркало _get_blockers_for: карта с двумя зонами
+# на одном враге входит дважды; исчерпанная зона не блокирует).
+func _forecast_blockers_by(cards: Dictionary, player_order: Array, enemy_idx: int) -> Array[int]:
+				var result: Array[int] = []
+				for player_id_value in player_order:
+					var player_id: int = int(player_id_value)
+					if player_id == 0:
+						continue
+					var card_state: Dictionary = cards[player_id]
+					var connections: Dictionary = card_state["connections"]
+					for zone_value in connections.keys():
+						if int(connections[zone_value]) != enemy_idx:
 							continue
-						# v143: var amount выровнен на тело цикла — в v141 строка попала внутрь «if ...: continue» (мёртвая зона), отсюда «Identifier "amount" not declared» на 3205/3210/3214/3217. Формула (усиленный хил ×N из v141) не менялась.
-						var amount := maxi(0, roundi(float(source.current_attack) * maxf(1.0, _casino_card_number(source, "heal_mult"))))
-						var zone := str(connection.get("type", ""))
-						if connection.get("is_reverse", false):
-							if target == card and state.has(zone):
-								state[zone] = int(state[zone]) + amount
-								state["dirty_" + zone] = false
-							# Top vampirism restores both upper defenses in the real resolution.
-							# Mirror that second heal in the hover forecast as well.
-							if zone == "top" and source == card and source.data.def_top > 0 and target.data.def_top > 0:
-								state["top"] = int(state["top"]) + amount
-								state["dirty_top"] = false
-						else:
-							if target == card and state.has(zone):
-								state[zone] = int(state[zone]) + amount
-								state["dirty_" + zone] = false
-							if source == card and zone == "top" and source.data.def_top > 0 and target.data.def_top > 0:
-								state["top"] = int(state["top"]) + amount
-								state["dirty_top"] = false
+						var zone := str(zone_value)
+						var current_zone_value := 0
+						if zone == "top":
+							current_zone_value = int(card_state["top"])
+						elif zone == "front":
+							current_zone_value = int(card_state["front"])
+						elif zone == "back":
+							current_zone_value = int(card_state["back"])
+						if current_zone_value > 0:
+							result.append(player_id)
+				return result
+
+# То же, что _forecast_blockers_by, но возвращает карты стола (для сигнатур вида Array[Card]).
+func _forecast_blockers(snapshot: Dictionary, enemy_idx: int) -> Array[Card]:
+				var result: Array[Card] = []
+				var nodes: Dictionary = snapshot["nodes"]
+				for player_id in _forecast_blockers_by(snapshot["cards"], snapshot["player_order"], enemy_idx):
+					var blocker: Card = nodes[player_id]
+					result.append(blocker)
+				return result
+
+# Зеркало _is_multi_def_active_for_target на снимке карты.
+func _forecast_is_multi_def_active(card_state: Dictionary, enemy_idx: int) -> bool:
+				var connections: Dictionary = card_state.get("connections", {})
+				if not bool(card_state.get("multi_def", false)) or connections.size() < 2:
+					return false
+				for existing_target in connections.values():
+					if int(existing_target) != enemy_idx:
+						return false
+				return true
+
+# Зеркало _has_raised_defense_connection на клоне: поднята только передняя защита, связь
+# единственная и блокирует она этого врага одна.
+func _forecast_has_raised_connection(card_state: Dictionary, enemy_idx: int, snapshot: Dictionary) -> bool:
+				if not bool(card_state.get("raised", false)):
+					return false
+				var connections: Dictionary = card_state.get("connections", {})
+				if connections.size() != 1 or not connections.has("front") or int(connections.get("front", -1)) != enemy_idx:
+					return false
+				var blockers := _forecast_blockers(snapshot, enemy_idx)
+				return blockers.size() == 1 and blockers[0].get_instance_id() == int(card_state.get("id", 0))
+
+# v191: карты-защитницы ГРУПП мультизащиты (зеркало _collect_multi_defense_attack_groups): мультизащита
+# с ≥2 связями к РАЗНЫМ атакующим врагам, каждый из которых блокирует только она; без ловушек. Для них бой
+# идёт по ветке группы: задняя защита ×2 всегда и одна контратака на удар.
+func _forecast_group_defenders(cards: Dictionary, player_order: Array, enemy_order: Array) -> Dictionary:
+				var result: Dictionary = {}
+				for player_id_value in player_order:
+					var player_id: int = int(player_id_value)
+					if player_id == 0:
+						continue
+					var card_state: Dictionary = cards[player_id]
+					var connections: Dictionary = card_state["connections"]
+					if not bool(card_state["multi_def"]) or connections.size() < 2 or bool(card_state["booby"]):
+						continue
+					var seen: Dictionary = {}
+					var participants := 0
+					var invalid_group := false
+					for zone in ["top", "front", "back"]:
+						if not connections.has(zone) or int(card_state[zone]) <= 0:
+							continue
+						var enemy_idx := int(connections[zone])
+						if enemy_idx < 0 or enemy_idx >= enemy_order.size():
+							continue
+						var enemy_id: int = int(enemy_order[enemy_idx])
+						if enemy_id == 0 or not cards.has(enemy_id):
+							continue
+						var enemy_state: Dictionary = cards[enemy_id]
+						if not bool(enemy_state["on_board"]) or int(enemy_state["attack"]) <= 0:
+							continue
+						if int(enemy_state["stun_turns"]) > 0 or bool(enemy_state["is_enraged"]):
+							continue
+						if seen.has(enemy_idx):
+							invalid_group = true
+							continue
+						seen[enemy_idx] = true
+						var blockers := _forecast_blockers_by(cards, player_order, enemy_idx)
+						if blockers.size() != 1 or int(blockers[0]) != player_id:
+							invalid_group = true
+							continue
+						participants += 1
+					if not invalid_group and participants >= 2:
+						result[player_id] = true
+				return result
+
+# v191: множество карт-защитниц групп мультизащиты (хранится в клоне, см. _forecast_board_snapshot).
+func _forecast_snapshot_group(snapshot: Dictionary) -> Dictionary:
+				var groups: Dictionary = snapshot.get("group_defenders", {})
+				return groups
+
+# v191: «ФОКУС»/«ВЕЕР» в прогнозе — сколько разных врагов карта бьёт контратакой в раунде,
+# считая текущего. Порядок ударов в бою детерминирован по слотам, поэтому модель: сам враг плюс
+# более ранние враги, к которым у карты есть связь и которые в этом раунде атакуют.
+func _forecast_round_target_count(card_state: Dictionary, enemy_idx: int, snapshot: Dictionary) -> int:
+				var count := 1
+				var seen: Dictionary = {enemy_idx: true}
+				var cards: Dictionary = snapshot["cards"]
+				var enemy_order: Array = snapshot["enemy_order"]
+				var connections: Dictionary = card_state.get("connections", {})
+				for target_value in connections.values():
+					var target_idx := int(target_value)
+					if seen.has(target_idx) or target_idx >= enemy_idx or target_idx < 0 or target_idx >= enemy_order.size():
+						continue
+					seen[target_idx] = true
+					var earlier_id: int = int(enemy_order[target_idx])
+					if earlier_id == 0 or not cards.has(earlier_id):
+						continue
+					var earlier_state: Dictionary = cards[earlier_id]
+					if int(earlier_state["attack"]) > 0 and int(earlier_state["stun_turns"]) <= 0:
+						count += 1
+				return count
+
+# v191/v192: НАЧАЛЬНОЕ СОСТОЯНИЕ карты для прогноза — плоский клон (без Card) плюс лечение этого
+# хода по правилам боя (BattleRules.heal_*): бонусы хилера, «ХИЛ ВСЕХ ЗАЩИТ» (75%), водяной щит
+# на леченой передней/задней зоне, «вдохновение» (атака цели). Без duplicate(true).
+# Treatment is resolved before enemy attacks in the real combat phase.
+func _forecast_initial_state(card: Card, snapshot: Dictionary) -> Dictionary:
+				var card_state := _forecast_card_state(snapshot, card)
+				if card_state.is_empty():
+					return {}
+				var state := {
+					"top": int(card_state["top"]), "front": int(card_state["front"]), "back": int(card_state["back"]),
+					"dirty_top": bool(card_state["dirty_top"]), "dirty_front": bool(card_state["dirty_front"]), "dirty_back": bool(card_state["dirty_back"]),
+					"water_shield_front": bool(card_state["ws_front"]), "water_shield_back": bool(card_state["ws_back"]),
+					"shield_used": bool(card_state["shield_used"]),
+					"attack": int(card_state["attack"]),
+					"dead": false
+				}
+				var cards: Dictionary = snapshot["cards"]
+				var card_id := card.get_instance_id()
+				# v143: var amount выровнен на тело цикла — в v141 строка попала внутрь «if ...: continue» (мёртвая зона), отсюда «Identifier "amount" not declared» на 3205/3210/3214/3217. Формула (усиленный хил ×N из v141) не менялась.
+				# v191: сама формула и все бонусы лечения — в BattleRules.heal_* (одно описание с боем).
+				for connection in snapshot.get("heals", []):
+					var source_id := int(connection["source"])
+					var target_id := int(connection["target"])
+					var source_is_card := source_id == card_id
+					var target_is_card := target_id == card_id
+					if not source_is_card and not target_is_card:
+						continue
+					if not cards.has(source_id) or not cards.has(target_id):
+						continue
+					var source_state: Dictionary = cards[source_id]
+					var target_state: Dictionary = cards[target_id]
+					var zone := str(connection["zone"])
+					var inspire: int = BattleRulesScript.heal_inspire(source_state, target_state)
+					if target_is_card and inspire > 0:
+						state["attack"] = int(state["attack"]) + inspire
+					# v145/v163: источник с «ХИЛ ВСЕХ ЗАЩИТ» лечит ВСЕ зоны цели по 75% (обратная связь — обычная).
+					if bool(source_state["heal_all_zones"]) and not bool(connection["reverse"]):
+						for zone_name in ["top", "front", "back"]:
+							if int(target_state["def_" + zone_name]) > 0:
+								_forecast_apply_heal_effect(state, target_is_card, source_is_card, zone_name, BattleRulesScript.heal_effect(source_state, target_state, zone_name, true))
+						continue
+					_forecast_apply_heal_effect(state, target_is_card, source_is_card, zone, BattleRulesScript.heal_effect(source_state, target_state, zone, false))
 				return state
 
-func _forecast_is_card_dead(card: Card, state: Dictionary) -> bool:
-				if _is_multi_def_card(card) and card.connections.size() >= 2:
-						var has_active_defense := false
-						for zone_variant in card.connections.keys():
-							var zone := str(zone_variant)
-							if state.has(zone) and int(state[zone]) > 0:
-								has_active_defense = true
-						return not has_active_defense
-				for zone_variant in card.connections.keys():
+# v191: применить к клону прогноза эффект лечения одной зоны (BattleRules.heal_effect): прибавка
+# зоне цели, чистка износа, водяной щит на передней/задней, отдача верхней защиты хилеру.
+func _forecast_apply_heal_effect(state: Dictionary, target_is_card: bool, source_is_card: bool, zone: String, heal_fx: Dictionary) -> void:
+				if target_is_card and state.has(zone):
+					state[zone] = int(state[zone]) + int(heal_fx["target_delta"])
+					state["dirty_" + zone] = false
+					if bool(heal_fx["water_shield"]):
+						state["water_shield_" + zone] = true
+				if source_is_card and zone == "top" and int(heal_fx["source_top_delta"]) > 0:
+					state["top"] = int(state["top"]) + int(heal_fx["source_top_delta"])
+					state["dirty_top"] = false
+
+func _forecast_is_card_dead(card: Card, state: Dictionary, snapshot: Dictionary) -> bool:
+				var card_state := _forecast_card_state(snapshot, card)
+				var connections: Dictionary = card_state.get("connections", {})
+				if bool(card_state.get("multi_def", false)) and connections.size() >= 2:
+					var has_active_defense := false
+					for zone_variant in connections.keys():
 						var zone := str(zone_variant)
-						if state.has(zone) and int(state[zone]) <= 0:
-							return true
+						if state.has(zone) and int(state[zone]) > 0:
+							has_active_defense = true
+					return not has_active_defense
+				for zone_variant in connections.keys():
+					var zone := str(zone_variant)
+					if state.has(zone) and int(state[zone]) <= 0:
+						return true
 				return false
 
-func _forecast_get_selected_zone(card: Card, enemy_idx: int, state: Dictionary, hit_multiplier: int) -> String:
+func _forecast_get_selected_zone(card: Card, enemy_idx: int, state: Dictionary, hit_multiplier: int, snapshot: Dictionary) -> String:
+				var card_state := _forecast_card_state(snapshot, card)
+				var connections: Dictionary = card_state.get("connections", {})
 				var active_zones: Array[String] = []
-				if card.connections.has("front") and int(card.connections["front"]) == enemy_idx and int(state["front"]) > 0:
-						active_zones.append("front")
-				if card.connections.has("top") and int(card.connections["top"]) == enemy_idx and int(state["top"]) > 0:
-						active_zones.append("top")
-				if card.connections.has("back") and int(card.connections["back"]) == enemy_idx and int(state["back"]) > 0:
-						active_zones.append("back")
+				if connections.has("front") and int(connections["front"]) == enemy_idx and int(state["front"]) > 0:
+					active_zones.append("front")
+				if connections.has("top") and int(connections["top"]) == enemy_idx and int(state["top"]) > 0:
+					active_zones.append("top")
+				if connections.has("back") and int(connections["back"]) == enemy_idx and int(state["back"]) > 0:
+					active_zones.append("back")
 				if active_zones.is_empty():
-						return ""
+					return ""
 				return active_zones[(hit_multiplier - 1) % active_zones.size()]
 
-func _forecast_apply_normal_hit(card: Card, enemy_idx: int, enemy_card: Card, state: Dictionary, hit_multiplier: int) -> String:
-				var zone := _forecast_get_selected_zone(card, enemy_idx, state, hit_multiplier)
+# v191: удар врага по защите в прогнозе — те же правила, что в бою (BattleRules.trap_roll /
+# enemy_hit_steps / shield_absorbs): «Монстр», «каменная кожа», месть за стан, щит забега.
+# trap — состояние ловушек мультиатаки врага (attempted) и исход последнего удара (avoids/counter).
+func _forecast_apply_normal_hit(card: Card, enemy_idx: int, enemy_card: Card, state: Dictionary, hit_multiplier: int, snapshot: Dictionary, trap: Dictionary) -> String:
+				var zone := _forecast_get_selected_zone(card, enemy_idx, state, hit_multiplier, snapshot)
+				trap["avoids"] = false
+				trap["counter"] = false
 				if zone.is_empty():
-						return ""
-				var damage := enemy_card.current_attack
+					return ""
+				var card_state := _forecast_card_state(snapshot, card)
+				var enemy_state := _forecast_card_state(snapshot, enemy_card)
 				var damage_multiplier: int = hit_multiplier
 				# v158: «РАСПРЕДЕЛЕНИЕ» (танк) — множитель копится ПО ЗОНЕ: удар в ДРУГУЮ
 				# защиту НЕ усиливается (прогноз повторяет правило реального боя).
-				if _casino_card_perk(card, "multi_spread"):
+				if bool(card_state.get("multi_spread", false)):
 					var zone_hits: Dictionary = state.get("forecast_zone_hits", {})
 					damage_multiplier = int(zone_hits.get(zone, 0)) + 1
 					zone_hits[zone] = damage_multiplier
 					state["forecast_zone_hits"] = zone_hits
-				if not card.data.card_traits.has(CardData.CardTrait.HARDCORE):
-					damage *= damage_multiplier
-				var modifiers := _get_defense_modifiers(card)
-				if zone == "front" and card.data.card_traits.has(CardData.CardTrait.BUSHES):
-						damage = floori(float(damage) * _combat_value("bushes_front_damage_multiplier", 0.5))
-				var taken_multiplier := float(modifiers["taken"][zone])
-				if zone == "front" and bool(state.get("water_shield_front", false)):
-						taken_multiplier = float(modifiers["taken"]["top"]) * _combat_value("water_shield_damage_multiplier", 1.0)
-						state["water_shield_front"] = false
-				elif zone == "back" and bool(state.get("water_shield_back", false)):
-						taken_multiplier = float(modifiers["taken"]["top"]) * _combat_value("water_shield_damage_multiplier", 1.0)
-						state["water_shield_back"] = false
-				damage = floori(float(damage) * taken_multiplier)
+				var trap_state: Dictionary = BattleRulesScript.trap_roll(card_state, true, bool(trap.get("attempted", false)), snapshot["balance"], true)
+				trap["attempted"] = bool(trap_state["attempted"])
+				trap["avoids"] = bool(trap_state["avoids"])
+				trap["counter"] = bool(trap_state["counter"])
+				if bool(trap_state["avoids"]):
+					# v141: ловушка поглотила удар — водяной щит не тратится (как в бою).
+					return zone
+				var water_shield := (zone == "front" and bool(state["water_shield_front"])) or (zone == "back" and bool(state["water_shield_back"]))
+				var in_group := _forecast_snapshot_group(snapshot).has(card.get_instance_id())
+				var hit_steps: Dictionary = BattleRulesScript.enemy_hit_steps(enemy_state, card_state, zone, water_shield, damage_multiplier, in_group, snapshot["balance"])
+				var damage: int = BattleRulesScript.damage_amount(float(hit_steps["base"]), hit_steps["steps"])
+				if damage > 0 and not bool(state["shield_used"]) and BattleRulesScript.shield_absorbs(card_state):
+					# v94: ЩИТ ЗАБЕГА — удар поглощается целиком (раз за бой).
+					damage = 0
+					state["shield_used"] = true
 				state[zone] = int(state[zone]) - damage
+				if zone != "top":
+					state["water_shield_" + zone] = false
 				return zone
 
-func _forecast_apply_enraged_hit(card: Card, enemy_card: Card, state: Dictionary) -> void:
+func _forecast_apply_enraged_hit(card: Card, enemy_card: Card, state: Dictionary, snapshot: Dictionary) -> void:
 				var zone := ""
 				if int(state["top"]) > 0:
-						zone = "top"
+					zone = "top"
 				elif int(state["front"]) > 0:
-						zone = "front"
+					zone = "front"
 				elif int(state["back"]) > 0:
-						zone = "back"
+					zone = "back"
 				if zone == "":
-						return
-				var modifiers := _get_defense_modifiers(card)
-				var taken_multiplier := float(modifiers["taken"][zone])
-				if zone == "front" and bool(state.get("water_shield_front", false)):
-						taken_multiplier = float(modifiers["taken"]["top"]) * _combat_value("water_shield_damage_multiplier", 1.0)
-						state["water_shield_front"] = false
-				elif zone == "back" and bool(state.get("water_shield_back", false)):
-						taken_multiplier = float(modifiers["taken"]["top"]) * _combat_value("water_shield_damage_multiplier", 1.0)
-						state["water_shield_back"] = false
-				var damage := floori(float(enemy_card.current_attack) * _combat_value("enraged_damage_multiplier", 2.0) * taken_multiplier)
-				state[zone] = int(state[zone]) - damage
+					return
+				var card_state := _forecast_card_state(snapshot, card)
+				var enemy_state := _forecast_card_state(snapshot, enemy_card)
+				if card_state.is_empty() or enemy_state.is_empty():
+					return
+				# v125/v191: разъярённая атака — единое правило боя и прогноза (BattleRules.enraged_hit_steps):
+				# множитель ярости из баланса (по умолчанию 1.0, как в бою), «каменная кожа», множитель зоны.
+				var water_shield := (zone == "front" and bool(state["water_shield_front"])) or (zone == "back" and bool(state["water_shield_back"]))
+				var hit_steps: Dictionary = BattleRulesScript.enraged_hit_steps(enemy_state, card_state, zone, water_shield, snapshot["balance"])
+				var damage: int = BattleRulesScript.damage_amount(float(hit_steps["base"]), hit_steps["steps"])
+				state[zone] = maxi(0, int(state[zone]) - damage)
+				if zone != "top":
+					state["water_shield_" + zone] = false
 
 func _factorial_float(value: int) -> float:
 				var result := 1.0
@@ -3604,85 +3917,102 @@ func _get_attack_sequences(blocker_count: int, hits: int) -> Array[Dictionary]:
 				_attack_sequences_cache[cache_key] = output
 				return output
 
-func _forecast_simulate_enemy_sequence(enemy_idx: int, enemy_card: Card, blockers: Array[Card], sequence: Array, initial_states: Dictionary) -> Dictionary:
+func _forecast_simulate_enemy_sequence(enemy_idx: int, enemy_card: Card, blockers: Array[Card], sequence: Array, initial_states: Dictionary, snapshot: Dictionary) -> Dictionary:
+				# v192: states — плоские клоны состояния защитников; initial_states передаёт СВЕЖИЕ словари на
+				# каждый сценарий × последовательность, поэтому повторных duplicate(true) нет.
 				var states: Dictionary = {}
 				for defender in blockers:
-						if not is_instance_valid(defender):
-							continue
-						var defender_id := defender.get_instance_id()
-						if initial_states.has(defender_id):
-							var supplied_state: Dictionary = initial_states[defender_id]
-							states[defender_id] = supplied_state.duplicate(true)
-						else:
-							states[defender_id] = _forecast_initial_state(defender)
-
-				var enemy_hp := enemy_card.current_defense
+					if not is_instance_valid(defender):
+						continue
+					var defender_id := defender.get_instance_id()
+					if initial_states.has(defender_id):
+						var supplied_state: Dictionary = initial_states[defender_id]
+						states[defender_id] = supplied_state
+					else:
+						states[defender_id] = _forecast_initial_state(defender, snapshot)
+				var enemy_state := _forecast_card_state(snapshot, enemy_card)
+				if enemy_state.is_empty():
+					return {"states": states, "enemy_hp": 0}
+				var balance: Dictionary = snapshot["balance"]
+				var enemy_hp := int(enemy_state["defense"])
 				var hits_per_target: Dictionary = {}
+				var trap := {"attempted": false, "avoids": false, "counter": false}
 				for defender_index_variant in sequence:
+					if enemy_hp <= 0:
+						break
+					var defender_index := int(defender_index_variant)
+					if defender_index < 0 or defender_index >= blockers.size():
+						continue
+					var defender: Card = blockers[defender_index]
+					if not is_instance_valid(defender):
+						continue
+					var defender_id := defender.get_instance_id()
+					if not states.has(defender_id):
+						continue
+					var state: Dictionary = states[defender_id]
+					if bool(state.get("dead", false)) or _forecast_is_card_dead(defender, state, snapshot):
+						state["dead"] = true
+						continue
+
+					var multiplier := int(hits_per_target.get(defender_id, 0)) + 1
+					hits_per_target[defender_id] = multiplier
+					var used_zone := _forecast_apply_normal_hit(defender, enemy_idx, enemy_card, state, multiplier, snapshot, trap)
+
+					# In the real battle the defender counters immediately after every hit,
+					# before the death check and before the next target in the shuffled list.
+					# v191: контратака — те же правила, что в бою (BattleRules.counter_steps / counter_target_bonus /
+					# raised_counter_steps): крит (ожидаемый), усиление контратаки, «ЗАРЯД»/«ВЕРЗИЛА», «ФОКУС»/«ВЕЕР»,
+					# поднятая защита, мульти-контратака карты; ловушка без контратаки гасит её.
+					var defender_state := _forecast_card_state(snapshot, defender)
+					var counter_steps: Dictionary = BattleRulesScript.counter_steps(defender_state, int(state["attack"]), enemy_hp, balance, true)
+					var counter: int = BattleRulesScript.damage_amount(float(counter_steps["base"]), counter_steps["steps"])
+					counter += BattleRulesScript.counter_target_bonus(int(defender_state["same_target_bonus"]), int(defender_state["diff_target_bonus"]), _forecast_round_target_count(defender_state, enemy_idx, snapshot))
+					if bool(trap["avoids"]) and not bool(trap["counter"]):
+						counter = 0
+					if used_zone == "front" and _forecast_has_raised_connection(defender_state, enemy_idx, snapshot) and counter > 0:
+						var extra_steps: Dictionary = BattleRulesScript.raised_counter_steps(counter, balance)
+						counter += BattleRulesScript.damage_amount(float(extra_steps["base"]), extra_steps["steps"])
+					var in_group := _forecast_snapshot_group(snapshot).has(defender_id)
+					var player_hits: int = 1 if in_group else maxi(1, int(defender_state["max_attacks"]))   # группа мультизащиты контратакует один раз на удар
+					for _player_hit in range(player_hits):
 						if enemy_hp <= 0:
 							break
-						var defender_index := int(defender_index_variant)
-						if defender_index < 0 or defender_index >= blockers.size():
-							continue
-						var defender: Card = blockers[defender_index]
-						if not is_instance_valid(defender):
-							continue
-						var defender_id := defender.get_instance_id()
-						if not states.has(defender_id):
-							continue
-						var state: Dictionary = states[defender_id]
-						if bool(state.get("dead", false)) or _forecast_is_card_dead(defender, state):
-							state["dead"] = true
-							states[defender_id] = state
-							continue
-
-						var multiplier := int(hits_per_target.get(defender_id, 0)) + 1
-						hits_per_target[defender_id] = multiplier
-						var used_zone := _forecast_apply_normal_hit(defender, enemy_idx, enemy_card, state, multiplier)
-
-						# In the real battle the defender counters immediately after every hit,
-						# before the death check and before the next target in the shuffled list.
-						var modifiers := _get_defense_modifiers(defender)
-						var counter_multiplier := _combat_value("counter_attack_multiplier", 1.0)
-						var counter := floori(float(defender.current_attack) * counter_multiplier * float(modifiers["atk"]) * _kill_bonus_counter_factor(defender))   # v181: стан карты
-						if used_zone == "front" and _has_raised_defense_connection(defender, enemy_idx):
-							counter = floori(float(counter) * _combat_value("raised_defense_multiplier", 2.0))
 						enemy_hp = maxi(0, enemy_hp - counter)
-						state["dead"] = _forecast_is_card_dead(defender, state)
-						states[defender_id] = state
-						if enemy_hp <= 0:
-							# v131: смерть врага от КОНТРАТАКИ — грязь только на защите,
-							# которая его убила (зеркало _kill_enemy_card).
-							var killer_id := defender.get_instance_id()
-							if states.has(killer_id) and used_zone != "":
-								var killer_state: Dictionary = states[killer_id]
-								if not bool(killer_state.get("dead", false)):
-									killer_state["dirty_" + used_zone] = true
-									if used_zone == "front" or used_zone == "back":
-										killer_state["water_shield_" + used_zone] = false
-									states[killer_id] = killer_state
+					state["dead"] = _forecast_is_card_dead(defender, state, snapshot)
+					if enemy_hp <= 0:
+						# v131: смерть врага от КОНТРАТАКИ — грязь только на защите,
+						# которая его убила (зеркало _kill_enemy_card).
+						var killer_id := defender.get_instance_id()
+						if states.has(killer_id) and used_zone != "":
+							var killer_state: Dictionary = states[killer_id]
+							if not bool(killer_state.get("dead", false)):
+								killer_state["dirty_" + used_zone] = true
+								if used_zone == "front" or used_zone == "back":
+									killer_state["water_shield_" + used_zone] = false
 
 				return {"states": states, "enemy_hp": enemy_hp}
 
 func _merge_forecast_scenarios(source_scenarios: Array[Dictionary]) -> Array[Dictionary]:
 				var merged: Dictionary = {}
 				for scenario in source_scenarios:
-						var key := "%d|%d|%d|%s|%s|%s|%s|%s|%s" % [
-							int(scenario["top"]), int(scenario["front"]), int(scenario["back"]),
-							str(bool(scenario["dead"])), str(bool(scenario.get("dirty_top", false))),
-							str(bool(scenario.get("dirty_front", false))), str(bool(scenario.get("dirty_back", false))),
-							str(bool(scenario.get("water_shield_front", false))), str(bool(scenario.get("water_shield_back", false)))
-						]
-						if merged.has(key):
-							var existing: Dictionary = merged[key]
-							existing["probability"] = float(existing["probability"]) + float(scenario["probability"])
-							merged[key] = existing
-						else:
-							merged[key] = scenario.duplicate(true)
+					# v192: в ключ добавлены потраченный щит забега и атака сценария («вдохновение»)
+					var key := "%d|%d|%d|%s|%s|%s|%s|%s|%s|%s|%d" % [
+						int(scenario["top"]), int(scenario["front"]), int(scenario["back"]),
+						str(bool(scenario["dead"])), str(bool(scenario.get("dirty_top", false))),
+						str(bool(scenario.get("dirty_front", false))), str(bool(scenario.get("dirty_back", false))),
+						str(bool(scenario.get("water_shield_front", false))), str(bool(scenario.get("water_shield_back", false))),
+						str(bool(scenario.get("shield_used", false))), int(scenario.get("attack", 0))
+					]
+					if merged.has(key):
+						var existing: Dictionary = merged[key]
+						existing["probability"] = float(existing["probability"]) + float(scenario["probability"])
+						merged[key] = existing
+					else:
+						merged[key] = scenario.duplicate()   # v192: плоский словарь — достаточно поверхностной копии
 				var result: Array[Dictionary] = []
 				for scenario_variant in merged.values():
-						var scenario: Dictionary = scenario_variant
-						result.append(scenario)
+					var scenario: Dictionary = scenario_variant
+					result.append(scenario)
 				return result
 
 func _get_flank_source_for_enemy(enemy_card: Card) -> Card:
@@ -3700,89 +4030,124 @@ func _forecast_top_is_dirty_after_heal(card: Card) -> bool:
 							dirty = false
 				return dirty
 
-func _forecast_flank_damage(enemy_card: Card, simulated_states: Dictionary) -> int:
+# v191: урон фланга — то же правило, что в бою (BattleRules.flank_steps): коэффициент фланга,
+# «Двойной фланг» ×2, множитель связи источника; атака источника — из клона (с «вдохновлением»).
+func _forecast_flank_damage(enemy_card: Card, simulated_states: Dictionary, snapshot: Dictionary) -> int:
 				var source := _get_flank_source_for_enemy(enemy_card)
 				if not is_instance_valid(source) or not source.is_on_board or not (source.get_parent() is Slot):
-						return 0
+					return 0
+				var source_state := _forecast_card_state(snapshot, source)
+				if source_state.is_empty():
+					return 0
 				var source_id := source.get_instance_id()
-				var source_state := _forecast_initial_state(source)
+				var source_sim := _forecast_initial_state(source, snapshot)
+				if source_sim.is_empty():
+					return 0
 				if simulated_states.has(source_id):
-						var supplied_state: Dictionary = simulated_states[source_id]
-						source_state = supplied_state
-				if bool(source_state.get("dead", false)) or int(source_state.get("top", 0)) <= 0:
-						return 0
-				if bool(source_state.get("dirty_top", _forecast_top_is_dirty_after_heal(source))):
-						return 0
-				var modifiers := _get_defense_modifiers(source)
-				return floori(float(source.current_attack) * _combat_value("flank_attack_multiplier", 0.5) * float(modifiers["atk"]))
+					var supplied_state: Dictionary = simulated_states[source_id]
+					source_sim = supplied_state
+				if bool(source_sim.get("dead", false)) or int(source_sim.get("top", 0)) <= 0:
+					return 0
+				if bool(source_sim.get("dirty_top", false)):
+					return 0
+				var flank_steps: Dictionary = BattleRulesScript.flank_steps(int(source_sim["attack"]), source_state, snapshot["balance"])
+				return BattleRulesScript.damage_amount(float(flank_steps["base"]), flank_steps["steps"])
 
 func _get_enemy_hp_forecast(selected: Card, enemy_idx: int) -> Dictionary:
+				# v192: кэш по подписи стола + выделенная карта + враг; сброс — в _clear_interaction_forecast.
+				var empty := {"values": {}, "death": 0.0, "flank_death": 0.0, "affected": false}
+				var enemy_card: Card = enemy_slots[enemy_idx].current_card
+				if not is_instance_valid(enemy_card) or enemy_card.current_defense <= 0:
+					return empty
+				var selected_id: int = selected.get_instance_id() if is_instance_valid(selected) else 0
+				var cache_key := "%s|H|%d|%d" % [_forecast_board_signature(), selected_id, enemy_idx]
+				if _forecast_cache.has(cache_key):
+					var cached: Dictionary = _forecast_cache[cache_key]
+					return cached
+				var computed := _compute_enemy_hp_forecast(selected, enemy_idx)
+				_forecast_store(cache_key, computed)
+				return computed
+
+# v192: сам расчёт прогноза HP врага (вызывается один раз на подпись стола).
+func _compute_enemy_hp_forecast(selected: Card, enemy_idx: int) -> Dictionary:
 				var result := {"values": {}, "death": 0.0, "flank_death": 0.0, "affected": false}
 				var enemy_card: Card = enemy_slots[enemy_idx].current_card
 				if not is_instance_valid(enemy_card) or enemy_card.current_defense <= 0:
-						return result
+					return result
+				var snapshot := _forecast_board_snapshot()
+				var balance: Dictionary = snapshot["balance"]
 
 				var flank_source := _get_flank_source_for_enemy(enemy_card)
 				var selected_is_flanker := flank_source == selected
-				var blockers := _get_blockers_for(enemy_idx)
+				var blockers := _forecast_blockers(snapshot, enemy_idx)
 				var focused_defender: Card = null
 				for candidate in blockers:
-						if _is_multi_def_active_for_target(candidate, enemy_idx):
-							focused_defender = candidate
-							break
+					if _forecast_is_multi_def_active(_forecast_card_state(snapshot, candidate), enemy_idx):
+						focused_defender = candidate
+						break
 				if focused_defender != null:
-						blockers.clear()
-						blockers.append(focused_defender)
+					blockers.clear()
+					blockers.append(focused_defender)
 				var selected_is_blocker := blockers.has(selected)
-				if not selected_is_blocker and not selected_is_flanker:
-						return result
+				# v196: оглушительница разъярённого врага — участник прогноза его HP (контратака), даже когда
+				# она не блокирует этого врага (связана с другими врагами): раньше прогноз отвечал «без изменений»,
+				# а враг в бою получал урон от контратаки (F9 parity давал FAIL на доске с яростью).
+				var enemy_stunner_id := int(_forecast_card_state(snapshot, enemy_card).get("stunner_id", 0))
+				var selected_is_enraged_stunner := enemy_stunner_id != 0 and is_instance_valid(selected) and selected.get_instance_id() == enemy_stunner_id
+				if not selected_is_blocker and not selected_is_flanker and not selected_is_enraged_stunner:
+					return result
 
 				# Flank damage still resolves for an unblocked enemy: the breakthrough
 				# check is performed only after the flank phase now.
 
-				var base_hp := enemy_card.current_defense
+				var enemy_state := _forecast_card_state(snapshot, enemy_card)
+				var base_hp := int(enemy_state["defense"])
 				var attack_sequences: Array[Dictionary] = []
 				var fixed_states: Dictionary = {}
-				var enraged_stunner: Card = enemy_card.grudge_stunner if enemy_card.is_enraged else null
-				var use_enraged_attack := enemy_card.current_attack > 0 and enemy_card.stun_turns <= 0 and is_instance_valid(enraged_stunner) and (enraged_stunner.current_top > 0 or enraged_stunner.current_front > 0 or enraged_stunner.current_back > 0)
+				var stunner_id := int(enemy_state["stunner_id"])
+				var stunner_state: Dictionary = {}
+				if stunner_id != 0 and bool(enemy_state["is_enraged"]) and snapshot["cards"].has(stunner_id):
+					stunner_state = snapshot["cards"][stunner_id]
+				var use_enraged_attack := int(enemy_state["attack"]) > 0 and int(enemy_state["stun_turns"]) <= 0 and not stunner_state.is_empty() and (int(stunner_state["top"]) > 0 or int(stunner_state["front"]) > 0 or int(stunner_state["back"]) > 0)
 
 				if use_enraged_attack:
-						if selected != enraged_stunner and not selected_is_flanker:
-							return result
-						var stunner_state := _forecast_initial_state(enraged_stunner)
-						_forecast_apply_enraged_hit(enraged_stunner, enemy_card, stunner_state)
-						stunner_state["dead"] = _forecast_is_card_dead(enraged_stunner, stunner_state)
-						fixed_states[enraged_stunner.get_instance_id()] = stunner_state
-						var modifiers := _get_defense_modifiers(enraged_stunner)
-						var counter := floori(float(enraged_stunner.current_attack) * _combat_value("enraged_counter_attack_multiplier", 0.5) * float(modifiers["atk"]) * _kill_bonus_counter_factor(enraged_stunner))   # v181: стан карты
-						base_hp = maxi(0, base_hp - counter)
-						attack_sequences.append({"sequence": [], "probability": 1.0})
-				elif enemy_card.current_attack > 0 and enemy_card.stun_turns <= 0 and not blockers.is_empty():
-						attack_sequences = _get_attack_sequences(blockers.size(), _trait_max_attacks(enemy_card.data))
+					var enraged_stunner: Card = snapshot["nodes"][stunner_id]
+					if selected != enraged_stunner and not selected_is_flanker:
+						return result
+					var stunner_sim := _forecast_initial_state(enraged_stunner, snapshot)
+					_forecast_apply_enraged_hit(enraged_stunner, enemy_card, stunner_sim, snapshot)
+					stunner_sim["dead"] = _forecast_is_card_dead(enraged_stunner, stunner_sim, snapshot)
+					fixed_states[stunner_id] = stunner_sim
+					# v191: контратака оглушительницы — то же правило, что в бою (BattleRules.enraged_counter_steps).
+					var counter_steps: Dictionary = BattleRulesScript.enraged_counter_steps(_forecast_card_state(snapshot, enraged_stunner), balance)
+					base_hp = maxi(0, base_hp - BattleRulesScript.damage_amount(float(counter_steps["base"]), counter_steps["steps"]))
+					attack_sequences.append({"sequence": [], "probability": 1.0})
+				elif int(enemy_state["attack"]) > 0 and int(enemy_state["stun_turns"]) <= 0 and not blockers.is_empty():
+					attack_sequences = _get_attack_sequences(blockers.size(), int(enemy_state["max_attacks"]))
 				else:
-						attack_sequences.append({"sequence": [], "probability": 1.0})
+					attack_sequences.append({"sequence": [], "probability": 1.0})
 
 				var values: Dictionary = {}
 				var death_probability := 0.0
 				var flank_death_probability := 0.0
 				for attack_outcome in attack_sequences:
-						var hp_after_attack := base_hp
-						var simulated_states: Dictionary = fixed_states.duplicate(true)
-						if not attack_outcome["sequence"].is_empty():
-							var initial_states: Dictionary = {}
-							for defender in blockers:
-								initial_states[defender.get_instance_id()] = _forecast_initial_state(defender)
-							var simulation := _forecast_simulate_enemy_sequence(enemy_idx, enemy_card, blockers, attack_outcome["sequence"], initial_states)
-							hp_after_attack = int(simulation["enemy_hp"])
-							simulated_states = simulation["states"]
-						var flank_damage := _forecast_flank_damage(enemy_card, simulated_states)
-						var hp_value := maxi(0, hp_after_attack - flank_damage)
-						var probability := float(attack_outcome["probability"])
-						values[hp_value] = float(values.get(hp_value, 0.0)) + probability
-						if hp_value <= 0:
-							death_probability += probability
-						if hp_after_attack > 0 and flank_damage >= hp_after_attack:
-							flank_death_probability += probability
+					var hp_after_attack := base_hp
+					var simulated_states: Dictionary = fixed_states
+					if not attack_outcome["sequence"].is_empty():
+						var initial_states: Dictionary = {}
+						for defender in blockers:
+							initial_states[defender.get_instance_id()] = _forecast_initial_state(defender, snapshot)
+						var simulation := _forecast_simulate_enemy_sequence(enemy_idx, enemy_card, blockers, attack_outcome["sequence"], initial_states, snapshot)
+						hp_after_attack = int(simulation["enemy_hp"])
+						simulated_states = simulation["states"]
+					var flank_damage := _forecast_flank_damage(enemy_card, simulated_states, snapshot)
+					var hp_value := maxi(0, hp_after_attack - flank_damage)
+					var probability := float(attack_outcome["probability"])
+					values[hp_value] = float(values.get(hp_value, 0.0)) + probability
+					if hp_value <= 0:
+						death_probability += probability
+					if hp_after_attack > 0 and flank_damage >= hp_after_attack:
+						flank_death_probability += probability
 
 				result["values"] = values
 				result["death"] = death_probability
@@ -3791,92 +4156,99 @@ func _get_enemy_hp_forecast(selected: Card, enemy_idx: int) -> Dictionary:
 				return result
 
 func _get_card_defense_forecast(card: Card) -> Dictionary:
+				# v192: кэш по подписи стола + id карты (см. _forecast_board_signature); сброс — в _clear_interaction_forecast.
+				if not is_instance_valid(card) or card.is_enemy_card or not card.is_on_board:
+					return {"values": {}, "dirty_zones": [], "dead": false, "affected": false, "death_probability": 0.0}
+				var cache_key := "%s|D|%d" % [_forecast_board_signature(), card.get_instance_id()]
+				if _forecast_cache.has(cache_key):
+					var cached: Dictionary = _forecast_cache[cache_key]
+					return cached
+				var computed := _compute_card_defense_forecast(card)
+				_forecast_store(cache_key, computed)
+				return computed
+
+# v192: сам расчёт прогноза защиты карты (вызывается один раз на подпись стола).
+func _compute_card_defense_forecast(card: Card) -> Dictionary:
 				var result := {"values": {}, "dirty_zones": [], "dead": false, "affected": false, "death_probability": 0.0}
 				if not is_instance_valid(card) or card.is_enemy_card or not card.is_on_board:
-						return result
+					return result
+				var snapshot := _forecast_board_snapshot()
+				var balance: Dictionary = snapshot["balance"]
+				var card_id := card.get_instance_id()
 
-				var initial := _forecast_initial_state(card)
-				var scenarios: Array[Dictionary] = [{
-						"top": int(initial["top"]), "front": int(initial["front"]), "back": int(initial["back"]),
-						"dirty_top": bool(initial["dirty_top"]), "dirty_front": bool(initial["dirty_front"]), "dirty_back": bool(initial["dirty_back"]),
-						"water_shield_front": bool(initial.get("water_shield_front", false)),
-						"water_shield_back": bool(initial.get("water_shield_back", false)),
-						"dead": false, "probability": 1.0
-				}]
+				var initial := _forecast_initial_state(card, snapshot)
+				if initial.is_empty():
+					return result
+				# v192: сценарий = плоский клон состояния + вероятность (без duplicate(true))
+				initial["probability"] = 1.0
+				var scenarios: Array[Dictionary] = [initial]
 				var affected := false
 				for enemy_idx in range(enemy_slots.size()):
-						var enemy_card: Card = enemy_slots[enemy_idx].current_card
-						if not is_instance_valid(enemy_card) or enemy_card.current_attack <= 0 or enemy_card.stun_turns > 0:
+					var enemy_card: Card = enemy_slots[enemy_idx].current_card
+					if not is_instance_valid(enemy_card):
+						continue
+					var enemy_state := _forecast_card_state(snapshot, enemy_card)
+					if enemy_state.is_empty() or int(enemy_state["attack"]) <= 0 or int(enemy_state["stun_turns"]) > 0:
+						continue
+					var stunner_id := int(enemy_state["stunner_id"])
+					var stunner_state: Dictionary = {}
+					if stunner_id != 0 and bool(enemy_state["is_enraged"]) and snapshot["cards"].has(stunner_id):
+						stunner_state = snapshot["cards"][stunner_id]
+					if not stunner_state.is_empty() and (int(stunner_state["top"]) > 0 or int(stunner_state["front"]) > 0 or int(stunner_state["back"]) > 0):
+						if stunner_id != card_id:
 							continue
-						var enraged_stunner: Card = enemy_card.grudge_stunner if enemy_card.is_enraged else null
-						if enemy_card.is_enraged and is_instance_valid(enraged_stunner) and (enraged_stunner.current_top > 0 or enraged_stunner.current_front > 0 or enraged_stunner.current_back > 0):
-							if enraged_stunner != card:
-								continue
-							affected = true
-							for scenario in scenarios:
-								if not bool(scenario["dead"]):
-									var state := {
-										"top": int(scenario["top"]), "front": int(scenario["front"]), "back": int(scenario["back"]),
-										"dirty_top": bool(scenario["dirty_top"]), "dirty_front": bool(scenario["dirty_front"]), "dirty_back": bool(scenario["dirty_back"]),
-										"water_shield_front": bool(scenario.get("water_shield_front", false)),
-										"water_shield_back": bool(scenario.get("water_shield_back", false)),
-										"dead": false
-									}
-									_forecast_apply_enraged_hit(card, enemy_card, state)
-									state["dead"] = _forecast_is_card_dead(card, state)
-									for stat_key in ["top", "front", "back", "dirty_top", "dirty_front", "dirty_back", "water_shield_front", "water_shield_back", "dead"]:
-										scenario[stat_key] = state[stat_key]
-							continue
-
-						var blockers := _get_blockers_for(enemy_idx)
-						if blockers.is_empty():
-							continue
-						var focused_defender: Card = null
-						for candidate in blockers:
-							if _is_multi_def_active_for_target(candidate, enemy_idx):
-								focused_defender = candidate
-								break
-						if focused_defender != null:
-							if focused_defender != card:
-								continue
-							blockers.clear()
-							blockers.append(focused_defender)
-						elif not blockers.has(card):
-							continue
-
 						affected = true
-						var sequences := _get_attack_sequences(blockers.size(), _trait_max_attacks(enemy_card.data))
-						var next_scenarios: Array[Dictionary] = []
 						for scenario in scenarios:
-							for attack_outcome in sequences:
-								var initial_states: Dictionary = {}
-								for defender in blockers:
-									var defender_id := defender.get_instance_id()
-									if defender == card:
-										initial_states[defender_id] = {
-											"top": int(scenario["top"]), "front": int(scenario["front"]), "back": int(scenario["back"]),
-											"dirty_top": bool(scenario["dirty_top"]), "dirty_front": bool(scenario["dirty_front"]), "dirty_back": bool(scenario["dirty_back"]),
-											"water_shield_front": bool(scenario.get("water_shield_front", false)),
-											"water_shield_back": bool(scenario.get("water_shield_back", false)),
-											"dead": bool(scenario["dead"])
-										}
-									else:
-										initial_states[defender_id] = _forecast_initial_state(defender)
-								var simulation := _forecast_simulate_enemy_sequence(enemy_idx, enemy_card, blockers, attack_outcome["sequence"], initial_states)
-								var selected_state: Dictionary = simulation["states"].get(card.get_instance_id(), initial_states.get(card.get_instance_id(), initial))
-								var next_state := scenario.duplicate(true)
-								for stat_key in ["top", "front", "back", "dirty_top", "dirty_front", "dirty_back", "water_shield_front", "water_shield_back", "dead"]:
-									next_state[stat_key] = selected_state.get(stat_key, next_state.get(stat_key, false))
-								next_state["probability"] = float(scenario["probability"]) * float(attack_outcome["probability"])
-								next_scenarios.append(next_state)
-						scenarios = _merge_forecast_scenarios(next_scenarios)
+							if not bool(scenario["dead"]):
+								var state := scenario.duplicate()   # v192: плоский клон
+								_forecast_apply_enraged_hit(card, enemy_card, state, snapshot)
+								state["dead"] = _forecast_is_card_dead(card, state, snapshot)
+								for stat_key in ["top", "front", "back", "dirty_top", "dirty_front", "dirty_back", "water_shield_front", "water_shield_back", "shield_used", "dead"]:
+									scenario[stat_key] = state[stat_key]
+						continue
+
+					var blockers := _forecast_blockers(snapshot, enemy_idx)
+					if blockers.is_empty():
+						continue
+					var focused_defender: Card = null
+					for candidate in blockers:
+						if _forecast_is_multi_def_active(_forecast_card_state(snapshot, candidate), enemy_idx):
+							focused_defender = candidate
+							break
+					if focused_defender != null:
+						if focused_defender != card:
+							continue
+						blockers.clear()
+						blockers.append(focused_defender)
+					elif not blockers.has(card):
+						continue
+
+					affected = true
+					var sequences := _get_attack_sequences(blockers.size(), int(enemy_state["max_attacks"]))
+					var next_scenarios: Array[Dictionary] = []
+					for scenario in scenarios:
+						for attack_outcome in sequences:
+							var initial_states: Dictionary = {}
+							for defender in blockers:
+								var defender_id := defender.get_instance_id()
+								if defender == card:
+									initial_states[defender_id] = scenario.duplicate()   # v192: плоский клон (без duplicate(true))
+								else:
+									initial_states[defender_id] = _forecast_initial_state(defender, snapshot)
+							var simulation := _forecast_simulate_enemy_sequence(enemy_idx, enemy_card, blockers, attack_outcome["sequence"], initial_states, snapshot)
+							var simulated_states: Dictionary = simulation["states"]
+							var next_state: Dictionary = simulated_states[card_id] if simulated_states.has(card_id) else initial_states[card_id]
+							next_state.erase("forecast_zone_hits")
+							next_state["probability"] = float(scenario["probability"]) * float(attack_outcome["probability"])
+							next_scenarios.append(next_state)
+					scenarios = _merge_forecast_scenarios(next_scenarios)
 
 				for connection in flank_connections:
-						if connection.get("source") == card:
-							affected = true
-							break
+					if connection.get("source") == card:
+						affected = true
+						break
 				if not affected and heal_connections.is_empty():
-						return result
+					return result
 
 				var zone_names: Array[String] = ["top", "front", "back"]
 				var original_values := {"top": card.current_top, "front": card.current_front, "back": card.current_back}
@@ -3884,50 +4256,52 @@ func _get_card_defense_forecast(card: Card) -> Dictionary:
 				var projected_dirty: Array[String] = []
 				var death_probability := 0.0
 				for scenario in scenarios:
-						if bool(scenario.get("dead", false)):
-							death_probability += float(scenario.get("probability", 0.0))
+					if bool(scenario.get("dead", false)):
+						death_probability += float(scenario.get("probability", 0.0))
 				for zone in zone_names:
-						var outcomes: Dictionary = {}
-						var dirty_probability := 0.0
-						for scenario in scenarios:
-							var value := maxi(0, int(scenario[zone]))
-							var probability := float(scenario["probability"])
-							outcomes[value] = float(outcomes.get(value, 0.0)) + probability
-							if bool(scenario.get("dirty_" + zone, false)):
-								dirty_probability += probability
-						var display_value: Variant = _get_single_or_random_forecast_value(outcomes)
-						if display_value == null:
-							continue
-						var changed := outcomes.size() > 1 or int(outcomes.keys()[0]) != int(original_values[zone])
-						if changed or dirty_probability > 0.0001:
-							projected_values[zone] = display_value
-						if dirty_probability > 0.0001:
-							projected_dirty.append(zone)
+					var outcomes: Dictionary = {}
+					var dirty_probability := 0.0
+					for scenario in scenarios:
+						var value := maxi(0, int(scenario[zone]))
+						var probability := float(scenario["probability"])
+						outcomes[value] = float(outcomes.get(value, 0.0)) + probability
+						if bool(scenario.get("dirty_" + zone, false)):
+							dirty_probability += probability
+					var display_value: Variant = _get_single_or_random_forecast_value(outcomes)
+					if display_value == null:
+						continue
+					var changed := outcomes.size() > 1 or int(outcomes.keys()[0]) != int(original_values[zone])
+					if changed or dirty_probability > 0.0001:
+						projected_values[zone] = display_value
+					if dirty_probability > 0.0001:
+						projected_dirty.append(zone)
 
 				# If a flank strike finishes an enemy after its attack sequence, all other
 				# surviving defenses still linked to that enemy become dirty in the real
 				# _kill_enemy_card() flow. Reflect that in the selected card's preview too.
+				var card_state := _forecast_card_state(snapshot, card)
+				var card_connections: Dictionary = card_state.get("connections", {})
 				for enemy_idx in range(enemy_slots.size()):
-						var linked_enemy: Card = enemy_slots[enemy_idx].current_card
-						if not is_instance_valid(linked_enemy):
+					var linked_enemy: Card = enemy_slots[enemy_idx].current_card
+					if not is_instance_valid(linked_enemy):
+						continue
+					var flank_source := _get_flank_source_for_enemy(linked_enemy)
+					if not is_instance_valid(flank_source) or flank_source == card:
+						continue
+					var linked_blockers := _forecast_blockers(snapshot, enemy_idx)
+					if not linked_blockers.has(card):
+						continue
+					var linked_hp_forecast := _get_enemy_hp_forecast(card, enemy_idx)
+					if float(linked_hp_forecast.get("flank_death", 0.0)) <= 0.0001:
+						continue
+					for zone_variant in card_connections.keys():
+						var linked_zone := str(zone_variant)
+						if int(card_connections[zone_variant]) != enemy_idx:
 							continue
-						var flank_source := _get_flank_source_for_enemy(linked_enemy)
-						if not is_instance_valid(flank_source) or flank_source == card:
-							continue
-						var linked_blockers := _get_blockers_for(enemy_idx)
-						if not linked_blockers.has(card):
-							continue
-						var linked_hp_forecast := _get_enemy_hp_forecast(card, enemy_idx)
-						if float(linked_hp_forecast.get("flank_death", 0.0)) <= 0.0001:
-							continue
-						for zone_variant in card.connections.keys():
-							var linked_zone := str(zone_variant)
-							if int(card.connections[zone_variant]) != enemy_idx:
-								continue
-							if not projected_dirty.has(linked_zone):
-								projected_dirty.append(linked_zone)
-							if not projected_values.has(linked_zone):
-								projected_values[linked_zone] = int(card.get("current_" + linked_zone))
+						if not projected_dirty.has(linked_zone):
+							projected_dirty.append(linked_zone)
+						if not projected_values.has(linked_zone):
+							projected_values[linked_zone] = int(card.get("current_" + linked_zone))
 
 				result["values"] = projected_values
 				result["dirty_zones"] = projected_dirty
@@ -4213,51 +4587,38 @@ func _enraged_attack(e_card: Card, stunner: Card) -> void:
 
 				stunner.play_card_sfx("hit", "hit")
 
-				var mods: Dictionary = _get_defense_modifiers(stunner)
-				var actual_dmg := 0
-				var used_zone := ""
 				# v125: стан ОТ КАРТЫ игрока убирает двойной урон (отзыв): разъярённая
 				# карта направляет удар на свою оглушительницу, но бьёт её обычным уроном
 				# (перенаправление остаётся). Множитель по умолчанию — 1.0.
-				var rage_multiplier := _combat_value("enraged_damage_multiplier", 1.0)
-				var damage_steps: Array[Dictionary] = []
-				if rage_multiplier != 1.0:
-					damage_steps.append({"label": LocX.t("rage_damage_multiplier"), "multiplier": rage_multiplier, "floor_after": false})
-				# v114: КАМЕННАЯ КОЖА — по карте с перком танка урон меньше (dmg_cut).
-				var rage_dmg_cut := _casino_card_number(stunner, "dmg_cut")
-				if rage_dmg_cut > 0.0:
-						damage_steps.append({"label": LocX.t("casino_dmg_cut_label_d") % int(round(rage_dmg_cut * 100.0)), "multiplier": 1.0 - rage_dmg_cut, "floor_after": true})
+				# v114: КАМЕННАЯ КОЖА (dmg_cut). v191: разъярённая атака — единое правило боя и прогноза
+				# (BattleRules.enraged_hit_steps): ярость, «каменная кожа», множитель зоны (водяной щит);
+				# без «Монстра», кустов и мести. Шаги и их порядок — прежние.
+				var enemy_state: Dictionary = _rules_card_state(e_card)
+				var stunner_state: Dictionary = _rules_card_state(stunner)
+				var damage_balance: Dictionary = _combat_balance()
+				var actual_dmg := 0
+				var used_zone := ""
 				var calculation: Dictionary = {}
 				if stunner.current_top > 0:
-						used_zone = "top"
-						damage_steps.append({"label": LocX.t("top_defense_modifier"), "multiplier": float(mods["taken"]["top"]), "floor_after": true})
-						calculation = _calculate_damage_breakdown(float(e_card.current_attack), damage_steps)
-						actual_dmg = int(calculation["amount"])
-						stunner.current_top = max(0, stunner.current_top - actual_dmg)
+					used_zone = "top"
+					var top_steps: Dictionary = BattleRulesScript.enraged_hit_steps(enemy_state, stunner_state, "top", false, damage_balance)
+					calculation = BattleRulesScript.calculate_damage(float(top_steps["base"]), top_steps["steps"])
+					actual_dmg = int(calculation["amount"])
+					stunner.current_top = max(0, stunner.current_top - actual_dmg)
 				elif stunner.current_front > 0:
-						used_zone = "front"
-						var front_multiplier := _get_zone_taken_damage_multiplier(stunner, "front", mods)
-						var shield_used := stunner.is_water_shield_front
-						var front_label := LocX.t("front_defense_modifier")
-						if shield_used:
-							front_label = LocX.t("water_shield_front_2f_replaced_by_top_2f") % [float(mods["taken"]["front"]), front_multiplier]
-						damage_steps.append({"label": front_label, "multiplier": front_multiplier, "floor_after": true})
-						calculation = _calculate_damage_breakdown(float(e_card.current_attack), damage_steps)
-						actual_dmg = int(calculation["amount"])
-						stunner.current_front = max(0, stunner.current_front - actual_dmg)
-						_consume_water_shield(stunner, "front")
+					used_zone = "front"
+					var front_steps: Dictionary = BattleRulesScript.enraged_hit_steps(enemy_state, stunner_state, "front", stunner.is_water_shield_front, damage_balance)
+					calculation = BattleRulesScript.calculate_damage(float(front_steps["base"]), front_steps["steps"])
+					actual_dmg = int(calculation["amount"])
+					stunner.current_front = max(0, stunner.current_front - actual_dmg)
+					_consume_water_shield(stunner, "front")
 				elif stunner.current_back > 0:
-						used_zone = "back"
-						var back_multiplier := _get_zone_taken_damage_multiplier(stunner, "back", mods)
-						var shield_used := stunner.is_water_shield_back
-						var back_label := LocX.t("back_defense_modifier")
-						if shield_used:
-							back_label = LocX.t("water_shield_back_2f_replaced_by_top_2f") % [float(mods["taken"]["back"]), back_multiplier]
-						damage_steps.append({"label": back_label, "multiplier": back_multiplier, "floor_after": true})
-						calculation = _calculate_damage_breakdown(float(e_card.current_attack), damage_steps)
-						actual_dmg = int(calculation["amount"])
-						stunner.current_back = max(0, stunner.current_back - actual_dmg)
-						_consume_water_shield(stunner, "back")
+					used_zone = "back"
+					var back_steps: Dictionary = BattleRulesScript.enraged_hit_steps(enemy_state, stunner_state, "back", stunner.is_water_shield_back, damage_balance)
+					calculation = BattleRulesScript.calculate_damage(float(back_steps["base"]), back_steps["steps"])
+					actual_dmg = int(calculation["amount"])
+					stunner.current_back = max(0, stunner.current_back - actual_dmg)
+					_consume_water_shield(stunner, "back")
 
 				if actual_dmg > 0 and used_zone != "":
 						_spawn_dmg_text(_card_stat_center(stunner, used_zone), actual_dmg, false, true)
@@ -4267,11 +4628,9 @@ func _enraged_attack(e_card: Card, stunner: Card) -> void:
 				if actual_dmg > 0:
 						stunner.gain_action_experience("player_damaged")
 
-				var counter_calculation := _calculate_damage_breakdown(float(stunner.current_attack), [
-						{"label": LocX.t("counterattack_coefficient"), "multiplier": _combat_value("enraged_counter_attack_multiplier", 0.5), "floor_after": false},
-						{"label": LocX.t("link_attack_modifier"), "multiplier": float(mods["atk"]), "floor_after": true},
-						{"label": LocX.t("kill_mark_stun_step"), "multiplier": _kill_bonus_counter_factor(stunner), "floor_after": true}   # v181
-				])
+				# v191: контратака оглушительницы — единое правило боя и прогноза (BattleRules.enraged_counter_steps).
+				var counter_steps: Dictionary = BattleRulesScript.enraged_counter_steps(stunner_state, _combat_balance())
+				var counter_calculation := BattleRulesScript.calculate_damage(float(counter_steps["base"]), counter_steps["steps"])
 				var counter := int(counter_calculation["amount"])
 				_kill_bonus_note_suppressed_counter(stunner)   # v181
 				if counter > 0:
@@ -5270,6 +5629,8 @@ func _build_battle_command_panel() -> void:
 const STUN_ABILITY_ICON_PATH := "res://assets/CardIcons/stun_ability.png"
 var stun_ability_button: Button = null
 var _stun_targeting := false
+# v188: шейдер клипа иконки стана компилируется ОДИН раз за запуск (строка .code та же).
+static var _stun_clip_shader: Shader = null
 
 # v168: СТАН больше НЕ ограничен числом применений — он стоит ЭНЕРГИЮ
 # (по умолчанию 2; как у щита/очистки, настраивается балансом
@@ -5320,7 +5681,10 @@ func _setup_stun_ability_button(parent: Node) -> void:
 	stun_icon.offset_right = 18.0
 	stun_icon.offset_bottom = 9.0
 	stun_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var stun_clip_shader := Shader.new()
+	var stun_clip_shader: Shader = _stun_clip_shader   # v188: шейдер клипа иконки стана — общий на процесс (static), а не новый Shader в каждом бою.
+	if stun_clip_shader == null:
+		stun_clip_shader = Shader.new()
+		_stun_clip_shader = stun_clip_shader
 	# v146: ЗОЛОТОЕ КОЛЬЦО РАМКИ рисуется в ЭТОМ ЖЕ шейдере (тот же SDF-контур, что
 	# и клип иконки) — рамка совпадает с видимой иконкой при любом размере и скруглении
 	# (панель-рамка 64x64 из v145 «не подходила по размеру» к иконке 100x82, отзыв №3).
@@ -5417,6 +5781,8 @@ func _apply_player_stun(card: Card) -> void:
 const CLEANSE_ABILITY_ICON_PATH := "res://assets/CardIcons/cleanse_ability.png"
 var cleanse_ability_button: Button = null
 var _cleanse_targeting := false
+# v188: шейдер клипа иконки очистки компилируется ОДИН раз за запуск (строка .code та же).
+static var _cleanse_clip_shader: Shader = null
 
 # v167: ОЧИСТКА больше НЕ ограничена числом применений — она стоит ЭНЕРГИЮ
 # (по умолчанию 2; как у щита, настраивается балансом «cleanse_energy_cost»).
@@ -5464,7 +5830,10 @@ func _setup_cleanse_ability_button(parent: Node) -> void:
 				cleanse_icon.offset_right = 18.0
 				cleanse_icon.offset_bottom = 9.0
 				cleanse_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				var cleanse_clip_shader := Shader.new()
+				var cleanse_clip_shader: Shader = _cleanse_clip_shader   # v188: шейдер клипа иконки очистки — общий на процесс (static), а не новый Shader в каждом бою.
+				if cleanse_clip_shader == null:
+					cleanse_clip_shader = Shader.new()
+					_cleanse_clip_shader = cleanse_clip_shader
 				cleanse_clip_shader.code = "shader_type canvas_item;\nuniform float clip_radius = 12.0;\nuniform vec2 clip_size = vec2(64.0, 64.0);\nuniform float frame_width = 3.0;\nuniform vec4 frame_color : source_color = vec4(0.45, 0.85, 1.0, 0.9);\nvoid fragment() {\n\tvec2 half_size = clip_size * 0.5;\n\tvec2 p = UV * clip_size - half_size;\n\tvec2 q = abs(p) - (half_size - vec2(clip_radius));\n\tfloat dist = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - clip_radius;\n\tif (dist > frame_width) {\n\t\tCOLOR.a = 0.0;\n\t} else if (dist > 0.0) {\n\t\tCOLOR = frame_color;\n\t}\n}"
 				var cleanse_clip_material := ShaderMaterial.new()
 				cleanse_clip_material.shader = cleanse_clip_shader
@@ -5740,6 +6109,11 @@ func _apply_player_slap(card: Card) -> void:
 		return
 	var amount := _slap_defense_amount()
 	player_energy -= _slap_energy_cost()
+	# v196: ШЛЕПОК — бонус ДО КОНЦА ФАЗЫ АТАКИ этого хода (не до конца боя). Для каждой
+	# затронутой зоны запоминаем значение ДО шлепка (base) и прибавку (bonus): повторный
+	# шлепок в том же ходу прибавляет к bonus, base остаётся первым. Снимается в
+	# _expire_slap_bonuses (конец _combat_phase) и в конце боя.
+	_slap_record_zones(card, amount)
 	card.add_battle_defense_bonus(amount)
 	card.set_meta("slap_defense", int(card.get_meta("slap_defense", 0)) + amount)
 	AudioManager.play_sfx("defense")
@@ -5763,6 +6137,56 @@ func _slap_defense_text(card: Card) -> String:
 	if total <= 0:
 		return ""
 	return LocX.t("slap_badge_d") % total
+
+# v196: записи ШЛЕПКА по зонам карты: meta "slap_zones" = {zone: {"base": int, "bonus": int}}.
+# Зоны — те же, что прибавляет Card.add_battle_defense_bonus (максимум зоны больше нуля).
+# base — значение зоны ДО шлепка (запоминается один раз), bonus — суммарная прибавка всех
+# шлепков этого хода.
+func _slap_record_zones(card: Card, amount: int) -> void:
+	if not is_instance_valid(card) or card.data == null or amount == 0:
+		return
+	var slap_zones: Dictionary = card.get_meta("slap_zones", {})
+	for zone_pair in [["front", "def_front"], ["top", "def_top"], ["back", "def_back"]]:
+		if int(card.data.get(str(zone_pair[1]))) <= 0:
+			continue
+		var zone := str(zone_pair[0])
+		if not slap_zones.has(zone):
+			slap_zones[zone] = {"base": int(card.get("current_" + zone)), "bonus": 0}
+		var entry: Dictionary = slap_zones[zone]
+		entry["bonus"] = int(entry.get("bonus", 0)) + amount
+	card.set_meta("slap_zones", slap_zones)
+
+# v196: ШЛЕПОК спадает в КОНЦЕ фазы атаки хода (вызов в _do_end_turn сразу после
+# _combat_phase) и в конце боя (_show_end_game_ui). Для каждой карты игрока на столе и в
+# руке, для каждой зоны с активным шлепком: current = min(current, base) — зона, которую
+# не атаковали или урон по которой не превысил бонус, возвращается к значению до шлепка;
+# если урон больше бонуса, остаётся текущее значение (base − (урон − бонус)). Максимум
+# зоны и плоская прибавка возвращаются к значениям до шлепка (Card.expire_slap_zone),
+# бейдж «ЗАЩ +N» снимается. На следующий ход бонус не переносится.
+func _expire_slap_bonuses() -> void:
+	for card in _slap_candidate_cards():
+		if not is_instance_valid(card) or not card.has_meta("slap_zones"):
+			continue
+		var slap_zones: Dictionary = card.get_meta("slap_zones", {})
+		for zone_variant in slap_zones.keys():
+			var entry: Dictionary = slap_zones[zone_variant]
+			card.expire_slap_zone(str(zone_variant), int(entry.get("base", 0)), int(entry.get("bonus", 0)))
+		card.remove_meta("slap_zones")
+		card.remove_meta("slap_defense")
+		card.update_stats()
+		_refresh_card_status_chips(card)
+
+# v196: карты игрока на столе и в руке — кандидаты на снятие ШЛЕПКА.
+func _slap_candidate_cards() -> Array[Card]:
+	var cards: Array[Card] = []
+	for p_slot in player_slots:
+		if is_instance_valid(p_slot) and is_instance_valid(p_slot.current_card) and not cards.has(p_slot.current_card):
+			cards.append(p_slot.current_card)
+	if is_instance_valid(hand):
+		for child in hand.get_children():
+			if child is Card and is_instance_valid(child) and not cards.has(child):
+				cards.append(child)
+	return cards
 
 # --- v187: СПОСОБНОСТИ ПЕРЕНОСОМ ---------------------------------------------
 # Общая точка для Card._can_drop_data/_drop_data: кнопка способности (стан,
@@ -5945,15 +6369,10 @@ func _casino_stun_enemies() -> bool:
 
 # v109: множитель МЕСТИ застанённых (ход после стана).
 func _casino_stun_revenge_multiplier(e_card: Card) -> float:
-				if not is_instance_valid(e_card):
-								return 1.0
-				if int(e_card.get_meta("casino_stun_revenge_turn", -1)) != turn:
-								return 1.0
-				# v125: застанённый способностью ИГРОКА враг в ход после стана наносит
-				# ДВОЙНОЙ урон (отзыв); перк танка «мягкий стан» смягчает до х1.5.
-				if bool(_casino_modifiers().get("casino_stun_soft", false)):
-								return 1.5
-				return 2.0
+	# v191: обёртка — правило в BattleRules.stun_revenge_multiplier; бой и прогноз берут множитель из снимка карты.
+	if not is_instance_valid(e_card):
+		return 1.0
+	return BattleRulesScript.stun_revenge_multiplier(int(e_card.get_meta("casino_stun_revenge_turn", -1)), turn, bool(_casino_modifiers().get("casino_stun_soft", false)))
 
 # v114: КРИТ КАРТЫ — шанс и множитель читаются ПЕР-КАРТОЧНО из card_buffs
 # (ключи crit_bonus/crit_mult кладут перки классов КРИТОГРАБИТЕЛЯ и ДАМАГЕРА
@@ -5961,33 +6380,15 @@ func _casino_stun_revenge_multiplier(e_card: Card) -> float:
 # (counter_mult перков танка/критограбителя): функция вызывается во ВСЕХ
 # ветках подсчёта контратак.
 func _casino_crit_multiplier(card: Card, target: Card = null) -> float:
-				if not is_instance_valid(card) or not Global.casino_battle_active:
-								return 1.0
-				if card.is_enemy_card:
-								return 1.0
-				var result := 1.0
-				var crit_bonus := _casino_card_number(card, "crit_bonus")
-				if crit_bonus > 0.0 and randf() < crit_bonus:
-								var crit_mult := _casino_card_number(card, "crit_mult")
-								result *= maxf(1.5, crit_mult)
-								if is_instance_valid(log_lbl):
-												log_lbl.text = LocX.t("casino_crit_log")
-				var counter_mult := _casino_card_number(card, "counter_mult")
-				if counter_mult > 0.0:
-								result *= counter_mult
-				# v116: «ЗАРЯД» (дамагер): +50% к урону контратак за каждый ход
-				# БЕЗ атак карты (до ×2.5); копится в _casino_accumulate_charge.
-				if _casino_card_perk(card, "charge_strike"):
-								var charge_stacks := mini(3, maxi(0, int(card.get_meta("casino_charge_turns", 0))))
-								if charge_stacks > 0:
-												result *= 1.0 + 0.5 * float(charge_stacks)
-				# v116: «ВЕРЗИЛА» (дамагер): +урон по врагу со многим ХП (цель —
-				# тот враг, по которому идёт контратака).
-				if target != null and is_instance_valid(target) and target.is_enemy_card:
-								var vs_high_hp := _casino_card_number(card, "vs_high_hp")
-								if vs_high_hp > 0.0 and int(target.current_defense) >= CASINO_HIGH_HP_THRESHOLD:
-												result *= 1.0 + vs_high_hp
-				return result
+	# v191: обёртка — правило в BattleRules.crit_multiplier (контратака берёт его через BattleRules.counter_steps).
+	if not is_instance_valid(card) or not Global.casino_battle_active:
+		return 1.0
+	if card.is_enemy_card:
+		return 1.0
+	var crit: Dictionary = BattleRulesScript.crit_multiplier(_rules_card_state(card), target.current_defense if is_instance_valid(target) else 0, false)
+	if bool(crit["crit"]) and is_instance_valid(log_lbl):
+		log_lbl.text = LocX.t("casino_crit_log")
+	return float(crit["multiplier"])
 
 # v114: ЧИСЛОВОЙ ключ card_buffs карты (crit_bonus/crit_mult/counter_mult/
 # dmg_cut/heal_bonus/heal_gift/heal_inspire — перки классов) или 0.
@@ -6032,22 +6433,15 @@ func _casino_multiheal_count(card: Card) -> int:
 # v141: бонус контратаки дамагера: «ФОКУС» — все контратаки раунда по ОДНОЙ
 # цели; «ВЕЕР» — по ДВУМ И БОЛЕЕ разным целям. Бонус прибавляется к урону.
 func _casino_counter_target_bonus(card: Card, enemy: Card) -> int:
-			if not is_instance_valid(card) or not is_instance_valid(enemy):
-					return 0
-			var same_bonus := int(_casino_card_number(card, "same_target_bonus"))
-			var diff_bonus := int(_casino_card_number(card, "diff_target_bonus"))
-			if same_bonus <= 0 and diff_bonus <= 0:
-					return 0
-			var targets: Array = []
-			if _counter_targets_round.has(card):
-					targets = (_counter_targets_round[card] as Array).duplicate()
-			if not targets.has(enemy):
-					targets.append(enemy)
-			if targets.size() == 1 and same_bonus > 0:
-					return same_bonus
-			if targets.size() >= 2 and diff_bonus > 0:
-					return diff_bonus
-			return 0
+	# v191: обёртка — правило в BattleRules.counter_target_bonus; цели контратак раунда — боевой словарь _counter_targets_round.
+	if not is_instance_valid(card) or not is_instance_valid(enemy):
+		return 0
+	var targets: Array = []
+	if _counter_targets_round.has(card):
+		targets = (_counter_targets_round[card] as Array).duplicate()
+	if not targets.has(enemy):
+		targets.append(enemy)
+	return BattleRulesScript.counter_target_bonus(int(_casino_card_number(card, "same_target_bonus")), int(_casino_card_number(card, "diff_target_bonus")), targets.size())
 
 
 
@@ -7466,14 +7860,10 @@ func _apply_card_battle_modifiers(card: Card) -> void:
 							card.update_stats()
 
 func _get_zone_taken_damage_multiplier(card: Card, zone: String, modifiers: Dictionary) -> float:
-				var taken: Dictionary = modifiers.get("taken", {})
-				var zone_multiplier := float(taken.get(zone, 1.0))
-				if (zone == "front" and card.is_water_shield_front) or (zone == "back" and card.is_water_shield_back):
-						var shield_multiplier := _combat_value("water_shield_damage_multiplier", 1.0)
-						var shield_result := float(taken.get("top", zone_multiplier)) * shield_multiplier
-						return shield_result
-				# v32: MILF/TEEN/CURVY/PETITE — скрытые параметры без боевых эффектов.
-				return zone_multiplier
+	# v191: обёртка — правило в BattleRules.zone_taken_multiplier (водяной щит: урон как по верхней).
+	var water_shield := (zone == "front" and card.is_water_shield_front) or (zone == "back" and card.is_water_shield_back)
+	var taken: Dictionary = modifiers.get("taken", {})
+	return BattleRulesScript.zone_taken_multiplier(zone, water_shield, taken, _combat_balance())
 
 func _consume_water_shield(card: Card, zone: String) -> void:
 	# v137: после снятия щита карта обязательно перерисовывается —
@@ -7741,6 +8131,17 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				if event is InputEventKey and event.pressed:
 					if event.keycode == KEY_ESCAPE:
 						_pause_game(); get_viewport().set_input_as_handled(); return
+					# v187: САМОПРОВЕРКА — F9 в ход игрока (не _busy): parity-тест «прогноз / факт»
+					# (Scripts/SelfTest.gd, отчёт GameData/selftest_report.txt). Игру не меняет:
+					# после сверки бой идёт своим ходом. Существующие клавиши не тронуты.
+					if event.keycode == KEY_F9 and not event.echo:
+						if _busy or _battle_over:
+							return
+						get_viewport().set_input_as_handled()
+						var selftest_script: GDScript = load("res://Scripts/SelfTest.gd") as GDScript
+						if selftest_script != null:
+							selftest_script.call("run_parity_test", self)
+						return
 					if event.keycode == KEY_SPACE or event.keycode == KEY_ENTER:
 						if _busy: _skip_animations()
 						else: _end_turn()
@@ -7748,6 +8149,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 					_ownb_cheat_buffer(event as InputEventKey)
 
 func _pause_game() -> void:
+				Global.flush_pending_saves()   # v195: пауза — отложенные сохранения пишутся сразу
 				if _battle_over or get_tree().paused: return
 				if is_instance_valid(defense_menu): _cancel_pending_placement()
 				if is_instance_valid(selected_card): _deselect_card()
@@ -7932,32 +8334,57 @@ func _on_card_visual_styles_changed() -> void:
 func _update_enemy_hand_ui() -> void:
 				# v29: счётчик оставшихся карт врага обновляется при каждом изменении руки.
 				if is_instance_valid(_enemy_cards_left_label):
-						# v179: ВЫЖИВАНИЕ — вместо «осталось карт» показываем ФАЗУ и число карт за ход.
-						if _survival_active:
-							_enemy_cards_left_label.text = LocX.t("survival_phase_label_d_d") % [_survival_phase, _survival_cards_per_turn()]   # v181: v179 обращался к несуществующему ключу
-						else:
-							_enemy_cards_left_label.text = LocX.t("cards_left_d") % (enemy_hand.size() + enemy_deck.size())
-				for child in enemy_hand_box.get_children():
+					# v179: ВЫЖИВАНИЕ — вместо «осталось карт» показываем ФАЗУ и число карт за ход.
+					if _survival_active:
+						_enemy_cards_left_label.text = LocX.t("survival_phase_label_d_d") % [_survival_phase, _survival_cards_per_turn()]   # v181: v179 обращался к несуществующему ключу
+					else:
+						_enemy_cards_left_label.text = LocX.t("cards_left_d") % (enemy_hand.size() + enemy_deck.size())
+				# v188: рубашка руки врага кэшируется НА БОЙ, а панели рубашек живут в ПУЛЕ.
+				# Раньше при каждом изменении руки ВСЕ панели освобождались и создавались заново,
+				# а рубашка заново грузилась и получала мипмапы. Теперь добавляется/убирается
+				# только разница; лишние панели ждут в пуле. Смена рубашки (настройки) → пересборка.
+				var back_path := Global.get_card_back_image_path()
+				if back_path != _enemy_card_back_path:
+					_enemy_card_back_path = back_path
+					_enemy_card_back_texture = null
+					if not back_path.is_empty() and ResourceLoader.exists(back_path):
+						_enemy_card_back_texture = CardDatabase.texture_with_mipmaps(load(back_path) as Texture2D)
+					for child in enemy_hand_box.get_children():
 						enemy_hand_box.remove_child(child)
 						child.free()
-				for i in enemy_hand.size():
-						var card_back := Panel.new(); card_back.custom_minimum_size = Vector2(45, 65)
+					for pooled_panel in _enemy_hand_panel_pool:
+						if is_instance_valid(pooled_panel):
+							pooled_panel.free()
+					_enemy_hand_panel_pool.clear()
+				var needed := enemy_hand.size()
+				var present := enemy_hand_box.get_child_count()
+				while present > needed:
+					present -= 1
+					var extra_panel := enemy_hand_box.get_child(enemy_hand_box.get_child_count() - 1) as Panel
+					enemy_hand_box.remove_child(extra_panel)
+					_enemy_hand_panel_pool.append(extra_panel)
+				while present < needed:
+					var card_back: Panel = null
+					if _enemy_hand_panel_pool.is_empty():
+						card_back = Panel.new(); card_back.custom_minimum_size = Vector2(45, 65)
 						card_back.mouse_filter = Control.MOUSE_FILTER_IGNORE 
 						var style: StyleBox = Global.make_metallic_stylebox(Color(0.035, 0.040, 0.050), Color(0.82, 0.86, 0.92), 1, 4, 3)
 						card_back.add_theme_stylebox_override("panel", style)
-						var back_path := Global.get_card_back_image_path()
-						if not back_path.is_empty() and ResourceLoader.exists(back_path):
+						if _enemy_card_back_texture != null:
 							var back_texture := TextureRect.new()
 							# v148: рубашка в руке врага показывается в 45x65 — мипмапы крупной
 							# картинки (паттерн v146) убирают «рябь» при уменьшении (отзыв №3).
-							back_texture.texture = CardDatabase.texture_with_mipmaps(load(back_path) as Texture2D)
+							back_texture.texture = _enemy_card_back_texture
 							back_texture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 							back_texture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 							back_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 							back_texture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 							back_texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 							card_back.add_child(back_texture)
-						enemy_hand_box.add_child(card_back)
+					else:
+						card_back = _enemy_hand_panel_pool.pop_back()
+					enemy_hand_box.add_child(card_back)
+					present += 1
 
 # ========== ХОД ИГРОКА ==========
 
@@ -10064,6 +10491,7 @@ func _do_end_turn() -> void:
 				_refresh_ui(); _deselect_card(); _clear_visuals()
 				await _combat_phase()
 				if _battle_over: return
+				_expire_slap_bonuses()   # v196: ШЛЕПОК — бонус до конца фазы атаки этого хода
 				# v119: АВТОПРИЗЫВ БЕЗДЕЙСТВУЮЩИХ ПРИЗЫВАТЕЛЕЙ — сразу после боя хода
 				# (см. _casino_idle_summons_process): призыв срабатывает, только если
 				# карта призывателя НЕ действовала в этот ход.
@@ -10899,15 +11327,30 @@ func _kill_bonus_counter_factor(card: Card) -> float:
 					return 0.0 if _kill_bonus_card_stunned(card) else 1.0
 
 func _kill_bonus_stun_player_card(card: Card) -> void:
-					if not is_instance_valid(card) or card.is_enemy_card or not card.is_on_board:
-						return
-					card.stun_turns = maxi(card.stun_turns, 1)
-					card.set_meta("kill_bonus_stun_phase", _kill_mark_phase_serial)
-					card.remove_meta("kill_bonus_stun_noted")
-					card.update_stats()
-					_spawn_status_text(card.get_global_rect().get_center(), LocX.t("stun_the_card_cannot_act"), Color(0.62, 0.56, 0.9))
-					# v187: журнал боя — стан карты игрока как дебафф (миниатюра).
-					_append_battle_journal_entry(LocX.t("journal_debuff_stun_s") % LocX.t(card.data.title), "damage_in", [card])
+				if not is_instance_valid(card) or card.is_enemy_card or not card.is_on_board:
+					return
+				# v196: СТАН РАЗРЫВАЕТ СВЯЗИ карты. Связи и авто-связи сохраняются в meta
+				# kill_bonus_stun_saved ({connections, auto_locked}) и снимаются: застаненная карта
+				# больше не держит врагов (в том числе мультиатакующих), не считается блокером
+				# (_get_blockers_for) и не входит в группы мультизащиты. Снятие стана возвращает
+				# то, что ещё легально (_kill_bonus_restore_stun_connections).
+				if card.stun_turns <= 0 and not card.has_meta("kill_bonus_stun_saved"):
+					card.set_meta("kill_bonus_stun_saved", {
+						"connections": card.connections.duplicate(),
+						"auto_locked": card.auto_locked.duplicate(true)
+					})
+				card.stun_turns = maxi(card.stun_turns, 1)
+				card.set_meta("kill_bonus_stun_phase", _kill_mark_phase_serial)
+				card.remove_meta("kill_bonus_stun_noted")
+				card.update_stats()
+				card.connections.clear()
+				card.auto_locked.clear()
+				card.update_defense_label()
+				_update_lines_and_auras()
+				_check_stan_validity()
+				_spawn_status_text(card.get_global_rect().get_center(), LocX.t("stun_the_card_cannot_act"), Color(0.62, 0.56, 0.9))
+				# v187: журнал боя — стан карты игрока как дебафф (миниатюра).
+				_append_battle_journal_entry(LocX.t("journal_debuff_stun_s") % LocX.t(card.data.title), "damage_in", [card])
 
 # Контратака застанённой карты пропала: надпись «СТАН: контратаки нет» — один раз
 # за фазу врага на карту (при серии ударов не мельтешило).
@@ -10922,19 +11365,68 @@ func _kill_bonus_note_suppressed_counter(card: Card) -> void:
 # Начало хода игрока: стан спадает, только когда ПОЛНОСТЬЮ прошла фаза врага после
 # его наложения — карта темнеет на один свой ход и один ход врага, ничего не делая.
 func _kill_bonus_recover_stuns() -> void:
-					for p_slot in player_slots:
-						if not is_instance_valid(p_slot) or not is_instance_valid(p_slot.current_card):
-							continue
-						var player_card: Card = p_slot.current_card
-						if not player_card.has_meta("kill_bonus_stun_phase") or not _kill_bonus_card_stunned(player_card):
-							continue
-						var set_phase := int(player_card.get_meta("kill_bonus_stun_phase", _kill_mark_phase_serial))
-						if _kill_mark_phase_serial > set_phase:
-							player_card.stun_turns = 0
-							player_card.remove_meta("kill_bonus_stun_phase")
-							player_card.remove_meta("kill_bonus_stun_noted")
-							player_card.update_stats()
-							_spawn_status_text(player_card.get_global_rect().get_center(), LocX.t("kill_mark_recovered"), Color(0.6, 0.9, 0.6))
+				for p_slot in player_slots:
+					if not is_instance_valid(p_slot) or not is_instance_valid(p_slot.current_card):
+						continue
+					var player_card: Card = p_slot.current_card
+					var has_saved: bool = player_card.has_meta("kill_bonus_stun_saved")
+					if not player_card.has_meta("kill_bonus_stun_phase") and not has_saved:
+						continue
+					var set_phase := int(player_card.get_meta("kill_bonus_stun_phase", _kill_mark_phase_serial))
+					var stun_expired: bool = player_card.has_meta("kill_bonus_stun_phase") and _kill_bonus_card_stunned(player_card) and _kill_mark_phase_serial > set_phase
+					if stun_expired:
+						player_card.stun_turns = 0
+						player_card.remove_meta("kill_bonus_stun_phase")
+						player_card.remove_meta("kill_bonus_stun_noted")
+						player_card.update_stats()
+						_spawn_status_text(player_card.get_global_rect().get_center(), LocX.t("kill_mark_recovered"), Color(0.6, 0.9, 0.6))
+					# v196: стан спал (или снят иным путём) — связи, снятые станом, возвращаются,
+					# если они ещё легальны; нелегальные отбрасываются.
+					if stun_expired or (has_saved and not _kill_bonus_card_stunned(player_card)):
+						_kill_bonus_restore_stun_connections(player_card)
+
+# v196: возврат связей, снятых станом карты игрока (meta kill_bonus_stun_saved).
+# Возвращаются только легальные связи: враг жив и на столе, защита зоны больше нуля,
+# зона не загрязнена и граф связей остаётся корректным (_connection_graph_is_valid).
+# Нелегальные отбрасываются. После восстановления — линии/ауры и проверка СТАНОВ.
+func _kill_bonus_restore_stun_connections(card: Card) -> void:
+				if not is_instance_valid(card):
+					return
+				if not card.is_on_board or card.is_enemy_card:
+					if card.has_meta("kill_bonus_stun_saved"):
+						card.remove_meta("kill_bonus_stun_saved")
+					return
+				if not card.has_meta("kill_bonus_stun_saved"):
+					return
+				var saved: Dictionary = card.get_meta("kill_bonus_stun_saved", {})
+				card.remove_meta("kill_bonus_stun_saved")
+				var saved_connections: Dictionary = saved.get("connections", {})
+				var saved_auto_locked: Dictionary = saved.get("auto_locked", {})
+				var restored_any := false
+				for zone_variant in ["top", "front", "back"]:
+					if not saved_connections.has(zone_variant):
+						continue
+					var enemy_idx := int(saved_connections[zone_variant])
+					if enemy_idx < 0 or enemy_idx >= enemy_slots.size():
+						continue
+					var enemy_card: Card = enemy_slots[enemy_idx].current_card
+					if not is_instance_valid(enemy_card) or not enemy_card.is_on_board or enemy_card.data == null:
+						continue
+					if int(card.get("current_" + zone_variant)) <= 0 or bool(card.get("is_dirty_" + zone_variant)):
+						continue
+					if card.connections.has(zone_variant):
+						continue
+					card.connections[zone_variant] = enemy_idx
+					if not _connection_graph_is_valid():
+						card.connections.erase(zone_variant)
+						continue
+					if bool(saved_auto_locked.get(zone_variant, false)):
+						card.auto_locked[zone_variant] = true
+					restored_any = true
+				if restored_any:
+					card.update_defense_label()
+				_update_lines_and_auras()
+				_check_stan_validity()
 
 # v181: значок «+N» к атаке (метка «ярость») на карте — в бою забега входит в
 # общий список бафов (_casino_status_lists), в остальных боях ставится отдельно.
@@ -11043,6 +11535,8 @@ func _survival_capture_player_card(card: Card) -> Dictionary:
 					state["bonus_attack"] = int(card.get_meta("kill_bonus_attack", 0))
 					state["flat_mods"] = card.casino_run_flat_mods.duplicate(true)   # v187: прибавки шлепка
 					state["slap"] = int(card.get_meta("slap_defense", 0))
+					state["slap_zones"] = (card.get_meta("slap_zones", {}) as Dictionary).duplicate(true)   # v196: записи ШЛЕПКА по зонам
+					state["stun_saved"] = (card.get_meta("kill_bonus_stun_saved", {}) as Dictionary).duplicate(true)   # v196: связи, снятые станом
 					state["team_id"] = str(card.active_team_id)
 					state["team_bonuses"] = card.active_team_bonus_values.duplicate(true)
 					state["team_title"] = str(card.get_meta("active_team_title", ""))
@@ -11217,6 +11711,12 @@ func _survival_restore_player_card(state: Dictionary, slot: Slot) -> Card:
 					var saved_slap := int(state.get("slap", 0))
 					if saved_slap > 0:
 						card.set_meta("slap_defense", saved_slap)
+					var saved_slap_zones: Variant = state.get("slap_zones", {})
+					if saved_slap_zones is Dictionary and not (saved_slap_zones as Dictionary).is_empty():
+						card.set_meta("slap_zones", (saved_slap_zones as Dictionary).duplicate(true))   # v196
+					var saved_stun_saved: Variant = state.get("stun_saved", {})
+					if saved_stun_saved is Dictionary and not (saved_stun_saved as Dictionary).is_empty():
+						card.set_meta("kill_bonus_stun_saved", (saved_stun_saved as Dictionary).duplicate(true))   # v196
 					_survival_apply_saved_team(card, state)
 					var copy_uid := int(state.get("uid", 0))
 					if copy_uid > 0:
@@ -11729,57 +12229,68 @@ func _get_dead_card_destination(side: String, visible_card_size: Vector2) -> Dic
 				var half_top := 0.0 if side == "enemy" else viewport_size.y * 0.5
 				var half_bottom := viewport_size.y * 0.5 if side == "enemy" else viewport_size.y
 				var target_slots: Array[Slot] = enemy_slots if side == "enemy" else player_slots
+				var target_container := enemy_discard if side == "enemy" else player_discard
 				var safe_margin := 8.0
 				var last_position := Vector2(safe_margin, half_top + safe_margin)
-				for attempt in range(180):
-						var angle := randf_range(-0.42, 0.42)
-						var rotated_size := Vector2(
-							absf(cos(angle)) * visible_card_size.x + absf(sin(angle)) * visible_card_size.y,
-							absf(sin(angle)) * visible_card_size.x + absf(cos(angle)) * visible_card_size.y
-						)
-						var max_x := maxf(safe_margin, viewport_size.x - rotated_size.x - safe_margin)
-						var max_y := maxf(half_top + safe_margin, half_bottom - rotated_size.y - safe_margin)
-						var candidate := Vector2(randf_range(safe_margin, max_x), randf_range(half_top + safe_margin, max_y))
-						var candidate_rect := Rect2(candidate, rotated_size)
-						var overlaps_slot := false
-						for target_slot in target_slots:
-							if is_instance_valid(target_slot) and candidate_rect.intersects(target_slot.get_global_rect().grow(5.0)):
-								overlaps_slot = true
-								break
-						if overlaps_slot:
-							continue
-						var target_container := enemy_discard if side == "enemy" else player_discard
-						var overlaps_dead_card := false
-						for existing in target_container.get_children():
-							if existing is Control and candidate_rect.intersects((existing as Control).get_global_rect().grow(-12.0)):
-								overlaps_dead_card = true
-								break
-						if overlaps_dead_card and attempt < 140:
-							continue
-						last_position = candidate
-						return {"position": candidate, "rotation": angle}
+				# v188: прямоугольники слотов и «трупов» собираются ОДИН раз до цикла (раньше —
+				# на каждой из 180 попыток); попыток 60, порог «можно поверх трупов» — 45-я.
+				# Формат возврата {"position", "rotation"} и fallback-сетка — без изменений.
+				var slot_rects: Array[Rect2] = []
+				for target_slot in target_slots:
+					if is_instance_valid(target_slot):
+						slot_rects.append(target_slot.get_global_rect().grow(5.0))
+				var dead_rects: Array[Rect2] = []
+				for existing in target_container.get_children():
+					if existing is Control:
+						dead_rects.append((existing as Control).get_global_rect().grow(-12.0))
+				for attempt in range(60):
+					var angle := randf_range(-0.42, 0.42)
+					var rotated_size := Vector2(
+						absf(cos(angle)) * visible_card_size.x + absf(sin(angle)) * visible_card_size.y,
+						absf(sin(angle)) * visible_card_size.x + absf(cos(angle)) * visible_card_size.y
+					)
+					var max_x := maxf(safe_margin, viewport_size.x - rotated_size.x - safe_margin)
+					var max_y := maxf(half_top + safe_margin, half_bottom - rotated_size.y - safe_margin)
+					var candidate := Vector2(randf_range(safe_margin, max_x), randf_range(half_top + safe_margin, max_y))
+					var candidate_rect := Rect2(candidate, rotated_size)
+					var overlaps_slot := false
+					for slot_rect in slot_rects:
+						if candidate_rect.intersects(slot_rect):
+							overlaps_slot = true
+							break
+					if overlaps_slot:
+						continue
+					var overlaps_dead_card := false
+					for dead_rect in dead_rects:
+						if candidate_rect.intersects(dead_rect):
+							overlaps_dead_card = true
+							break
+					if overlaps_dead_card and attempt < 45:
+						continue
+					last_position = candidate
+					return {"position": candidate, "rotation": angle}
 				# Last fallback: scan a loose grid and keep the card in the proper half.
 				# Even when many dead cards are already present, never place one under a slot.
 				var fallback_size := Vector2(
-						absf(cos(0.2)) * visible_card_size.x + absf(sin(0.2)) * visible_card_size.y,
-						absf(sin(0.2)) * visible_card_size.x + absf(cos(0.2)) * visible_card_size.y
+					absf(cos(0.2)) * visible_card_size.x + absf(sin(0.2)) * visible_card_size.y,
+					absf(sin(0.2)) * visible_card_size.x + absf(cos(0.2)) * visible_card_size.y
 				)
 				for row in range(1, 8):
-						for column in range(1, 13):
-							var fallback_position := Vector2(
-								float(column) * viewport_size.x / 13.0 - fallback_size.x * 0.5,
-								half_top + float(row) * (half_bottom - half_top) / 8.0 - fallback_size.y * 0.5
-							)
-							fallback_position.x = clampf(fallback_position.x, safe_margin, maxf(safe_margin, viewport_size.x - fallback_size.x - safe_margin))
-							fallback_position.y = clampf(fallback_position.y, half_top + safe_margin, maxf(half_top + safe_margin, half_bottom - fallback_size.y - safe_margin))
-							var fallback_rect := Rect2(fallback_position, fallback_size)
-							var overlaps_slot := false
-							for target_slot in target_slots:
-								if is_instance_valid(target_slot) and fallback_rect.intersects(target_slot.get_global_rect().grow(5.0)):
-									overlaps_slot = true
-									break
-							if not overlaps_slot:
-								return {"position": fallback_position, "rotation": 0.2}
+					for column in range(1, 13):
+						var fallback_position := Vector2(
+							float(column) * viewport_size.x / 13.0 - fallback_size.x * 0.5,
+							half_top + float(row) * (half_bottom - half_top) / 8.0 - fallback_size.y * 0.5
+						)
+						fallback_position.x = clampf(fallback_position.x, safe_margin, maxf(safe_margin, viewport_size.x - fallback_size.x - safe_margin))
+						fallback_position.y = clampf(fallback_position.y, half_top + safe_margin, maxf(half_top + safe_margin, half_bottom - fallback_size.y - safe_margin))
+						var fallback_rect := Rect2(fallback_position, fallback_size)
+						var overlaps_slot := false
+						for slot_rect in slot_rects:
+							if fallback_rect.intersects(slot_rect):
+								overlaps_slot = true
+								break
+						if not overlaps_slot:
+							return {"position": fallback_position, "rotation": 0.2}
 				# This should only be reachable if slots physically cover the entire half.
 				# Keep the object in its own territory; never move it to the opposite side.
 				last_position.x = clampf(last_position.x, safe_margin, maxf(safe_margin, viewport_size.x - fallback_size.x - safe_margin))
@@ -12224,10 +12735,12 @@ func _phase_heal(heals: Array) -> void:
 						# v114: сила лечения = атака хилера + heal_bonus (перк саппорта);
 						# heal_gift — доп. защиты леченой зоне; heal_inspire — +атаки цели.
 						# v141: «УСИЛЕННЫЙ ХИЛ» (перк хилера) — лечение ×N.
-						var heal_mult := maxf(1.0, _casino_card_number(source, "heal_mult"))
-						var amount = maxi(0, roundi(float(source.current_attack + int(_casino_card_number(source, "heal_bonus"))) * heal_mult))
-						var heal_gift := int(_casino_card_number(source, "heal_gift"))
-						var heal_inspire := int(_casino_card_number(source, "heal_inspire"))
+						# v191: сила лечения и бонусы хилера — единое правило боя и прогноза (BattleRules.heal_*).
+						var heal_source_state: Dictionary = _rules_card_state(source)
+						var heal_target_state: Dictionary = _rules_card_state(target)
+						var amount: int = BattleRulesScript.heal_amount(heal_source_state)
+						var heal_gift: int = BattleRulesScript.heal_gift(heal_source_state)
+						var heal_inspire: int = BattleRulesScript.heal_inspire(heal_source_state, heal_target_state)
 						if heal_inspire > 0 and target != source and not target.is_enemy_card:
 							target.current_attack += heal_inspire
 						if type == "top":
@@ -12307,13 +12820,14 @@ func _phase_heal(heals: Array) -> void:
 func _phase_heal_all_zones(source: Card, target: Card) -> void:
 	var flying: Card = source
 	var ctx = _raise_for_animation(flying)
-	var heal_mult := maxf(1.0, _casino_card_number(source, "heal_mult"))
-	var amount := maxi(0, roundi(float(source.current_attack + int(_casino_card_number(source, "heal_bonus"))) * heal_mult))
-	var heal_gift := int(_casino_card_number(source, "heal_gift"))
+	# v191: сила лечения и бонусы хилера — единое правило боя и прогноза (BattleRules.heal_*).
+	var heal_source_state: Dictionary = _rules_card_state(source)
+	var amount: int = BattleRulesScript.heal_amount(heal_source_state)
+	var heal_gift: int = BattleRulesScript.heal_gift(heal_source_state)
 	# v162: ЛЕЧЕНИЕ КАЖДОЙ ЗОНЫ — 75% от лечения ОДНОЙ зоны (отзыв): полный
 	# хил всех трёх зон был втрое сильнее обычного лечения одной зоны.
-	var zone_amount := maxi(0, roundi((float(amount) + float(heal_gift)) * CASINO_HEAL_ALL_ZONES_SCALE))
-	var heal_inspire := int(_casino_card_number(source, "heal_inspire"))
+	var zone_amount: int = BattleRulesScript.heal_all_zone_amount(amount, heal_gift)
+	var heal_inspire: int = BattleRulesScript.heal_inspire(heal_source_state, _rules_card_state(target))
 	if heal_inspire > 0 and target != source and not target.is_enemy_card:
 		target.current_attack += heal_inspire
 	var zones: Array = []
@@ -13284,6 +13798,8 @@ func _collect_multi_defense_attack_groups() -> Array[Dictionary]:
 						var defender: Card = player_slot.current_card
 						if not is_instance_valid(defender) or defender.data == null or not defender.is_on_board:
 							continue
+						if defender.stun_turns > 0:   # v196: застаненный защитник в группу мультизащиты не входит
+							continue
 						if not _is_multi_def_card(defender) or defender.connections.size() < 2:
 							continue
 						# Ловушка должна заменять конкретный удар своей анимацией; оставляем
@@ -13352,6 +13868,8 @@ func _is_multi_defense_group_participant_active(participant: Dictionary) -> bool
 				var zone: String = str(participant.get("zone", ""))
 				if not is_instance_valid(defender) or not is_instance_valid(enemy_card):
 						return false
+				if defender.stun_turns > 0:   # v196: застаненный защитник не участвует в группе
+						return false
 				if not defender.is_on_board or not enemy_card.is_on_board:
 						return false
 				if enemy_idx < 0 or enemy_idx >= enemy_slots.size():
@@ -13382,14 +13900,13 @@ func _apply_multi_defense_group_damage(attacker: Card, defender: Card, zone: Str
 						_append_battle_journal_entry(LocX.t("casino_journal_zone_empty"), "info")
 						return
 
-				var damage_steps: Array[Dictionary] = []
-				if not defender.data.card_traits.has(CardData.CardTrait.HARDCORE):
-						damage_steps.append({"label": LocX.t("re_hit_multiplier_d") % hit_multiplier, "multiplier": float(hit_multiplier), "floor_after": false})
-				# v114: КАМЕННАЯ КОЖА — по карте с перком танка урон меньше (dmg_cut).
-				var group_dmg_cut := _casino_card_number(defender, "dmg_cut")
-				if group_dmg_cut > 0.0:
-						damage_steps.append({"label": LocX.t("casino_dmg_cut_label_d") % int(round(group_dmg_cut * 100.0)), "multiplier": 1.0 - group_dmg_cut, "floor_after": true})
-				var modifiers: Dictionary = _get_defense_modifiers(defender)
+				# v114: КАМЕННАЯ КОЖА (dmg_cut). v191: урон врага по зоне — единое правило боя и прогноза
+				# (BattleRules.enemy_hit_steps); в группе мультизащиты задняя защита получает ×2 ВСЕГДА
+				# (back_always_double = true) — как было в этой ветке до патча.
+				var attacker_state: Dictionary = _rules_card_state(attacker)
+				var defender_state: Dictionary = _rules_card_state(defender)
+				var water_shield_hit := (zone == "front" and defender.is_water_shield_front) or (zone == "back" and defender.is_water_shield_back)
+				var hit_steps: Dictionary = BattleRulesScript.enemy_hit_steps(attacker_state, defender_state, zone, water_shield_hit, hit_multiplier, true, _combat_balance())
 				var damage_calculation: Dictionary = {}
 				var damage: int = 0
 				# v69: позиция цифры урона может приходить ДО поворота защитника
@@ -13397,59 +13914,24 @@ func _apply_multi_defense_group_damage(attacker: Card, defender: Card, zone: Str
 				var damage_position: Vector2 = damage_position_override if damage_position_override != Vector2.ZERO else _card_stat_center(defender, zone)
 
 				match zone:
-						"front":
-							if defender.data.card_traits.has(CardData.CardTrait.BUSHES):
-								damage_steps.append({"label": LocX.t("bushes_damage_modifier"), "multiplier": _combat_value("bushes_front_damage_multiplier", 0.5), "floor_after": true})
-							var front_multiplier: float = _get_zone_taken_damage_multiplier(defender, "front", modifiers)
-							if attacker.data != null and attacker.data.card_traits.has(CardData.CardTrait.MONSTER) and not defender.is_water_shield_front:
-								damage_steps.append({"label": LocX.t("monster_damage_to_front_defense_1_5"), "multiplier": 1.5, "floor_after": true})
-							var front_label: String = LocX.t("front_defense_modifier")
-							if defender.is_water_shield_front:
-								front_label = LocX.t("water_shield_front_2f_replaced_by_top_2f") % [float(modifiers["taken"]["front"]), front_multiplier]
-							damage_steps.append({"label": front_label, "multiplier": front_multiplier, "floor_after": true})
-							damage_calculation = _calculate_damage_breakdown(float(attacker.current_attack) * _casino_stun_revenge_multiplier(attacker), damage_steps)
-							damage = int(damage_calculation["amount"])
-							if damage > 0 and _casino_shield_absorb(defender, "front"):
-								# v94: ЩИТ ЗАБЕГА — удар по карте поглощается целиком (раз за бой).
-								damage = 0
-								_append_battle_journal_entry(LocX.t("casino_journal_absorbed"), "info")
-							else:
+					"front", "top", "back":
+						damage_calculation = BattleRulesScript.calculate_damage(float(hit_steps["base"]), hit_steps["steps"])
+						damage = int(damage_calculation["amount"])
+						if damage > 0 and _casino_shield_absorb(defender, zone):
+							# v94: ЩИТ ЗАБЕГА — удар по карте поглощается целиком (раз за бой).
+							damage = 0
+							_append_battle_journal_entry(LocX.t("casino_journal_absorbed"), "info")
+						else:
+							if zone == "front":
 								defender.current_front -= damage
-							_consume_water_shield(defender, "front")
-						"top":
-							var top_steps: Array[Dictionary] = damage_steps.duplicate(true)
-							top_steps.append({"label": LocX.t("top_defense_modifier"), "multiplier": float(modifiers["taken"]["top"]), "floor_after": true})
-							damage_calculation = _calculate_damage_breakdown(float(attacker.current_attack) * _casino_stun_revenge_multiplier(attacker), top_steps)
-							damage = int(damage_calculation["amount"])
-							if damage > 0 and _casino_shield_absorb(defender, "top"):
-								# v94: ЩИТ ЗАБЕГА — удар по карте поглощается целиком (раз за бой).
-								damage = 0
-								_append_battle_journal_entry(LocX.t("casino_journal_absorbed"), "info")
-							else:
+							elif zone == "top":
 								defender.current_top -= damage
-						"back":
-							var back_multiplier: float = _get_zone_taken_damage_multiplier(defender, "back", modifiers)
-							# v38: урон по задней защите ВСЕГДА проходит ×2 (визуал как от
-							# Монстра), пока на зоне активен водяной щит. По передней защите
-							# ×1,5 по-прежнему только при перке «Монстр» у атакующего.
-							if not defender.is_water_shield_back:
-								damage_steps.append({"label": LocX.t("back_defense_damage_2"), "multiplier": 2.0, "floor_after": true})
-							var back_label: String = LocX.t("back_defense_modifier")
-							if defender.is_water_shield_back:
-								back_label = LocX.t("water_shield_back_2f_replaced_by_top_2f") % [float(modifiers["taken"]["back"]), back_multiplier]
-							var back_steps: Array[Dictionary] = damage_steps.duplicate(true)
-							back_steps.append({"label": back_label, "multiplier": back_multiplier, "floor_after": true})
-							damage_calculation = _calculate_damage_breakdown(float(attacker.current_attack) * _casino_stun_revenge_multiplier(attacker), back_steps)
-							damage = int(damage_calculation["amount"])
-							if damage > 0 and _casino_shield_absorb(defender, "back"):
-								# v94: ЩИТ ЗАБЕГА — удар по карте поглощается целиком (раз за бой).
-								damage = 0
-								_append_battle_journal_entry(LocX.t("casino_journal_absorbed"), "info")
-							else:
+							elif zone == "back":
 								defender.current_back -= damage
-							_consume_water_shield(defender, "back")
-						_:
-							return
+						if zone != "top":
+							_consume_water_shield(defender, zone)
+					_:
+						return
 
 				if damage > 0:
 						defender.gain_action_experience("player_damaged")
@@ -13460,14 +13942,14 @@ func _apply_multi_defense_group_damage(attacker: Card, defender: Card, zone: Str
 						_apply_hit_impact(defender, damage, false)
 				defender.is_overhealed = false
 
-				var counter_calculation: Dictionary = _calculate_damage_breakdown(float(defender.current_attack) * _casino_crit_multiplier(defender, attacker), [
-						{"label": LocX.t("total_counterattack_multiplier"), "multiplier": _combat_value("counter_attack_multiplier", 1.0), "floor_after": false},
-						{"label": LocX.t("link_attack_modifier"), "multiplier": float(modifiers["atk"]), "floor_after": true},
-						{"label": LocX.t("kill_mark_stun_step"), "multiplier": _kill_bonus_counter_factor(defender), "floor_after": true}   # v181
-				])
+				# v191: контратака — единое правило боя и прогноза (BattleRules.counter_steps).
+				var counter_steps: Dictionary = BattleRulesScript.counter_steps(defender_state, defender.current_attack, attacker.current_defense, _combat_balance(), false)
+				if bool(counter_steps["crit"]) and is_instance_valid(log_lbl):
+					log_lbl.text = LocX.t("casino_crit_log")
+				var counter_calculation: Dictionary = BattleRulesScript.calculate_damage(float(counter_steps["base"]), counter_steps["steps"])
 				var counter_damage: int = int(counter_calculation["amount"])
 				_kill_bonus_note_suppressed_counter(defender)   # v181
-				# v141: перки дамагера «ФОКУС»/«ВЕЕР» — по целям контратак раунда.
+				# v141: перки дамагера «ФОКУС»/«ВЕЕР» — по целям контратак раунда (BattleRules.counter_target_bonus).
 				counter_damage += int(_casino_counter_target_bonus(defender, attacker))
 				if counter_damage > 0:
 						attacker.current_defense -= counter_damage
@@ -13852,15 +14334,13 @@ func _phase_enemy_attacks() -> void:
 							if active_zones.is_empty() and is_instance_valid(target_p) and not _is_card_dead(target_p):
 								_append_battle_journal_entry(LocX.t("casino_journal_zone_empty"), "info")
 							var raised_defense_hit := planned_zone == "front" and _has_raised_defense_connection(target_p, e_idx)
-							var has_booby_traps: bool = target_p.data != null and target_p.data.card_traits.has(CardData.CardTrait.BOOBY_TRAPS) and not planned_zone.is_empty() and target_p.stun_turns <= 0   # v182: в стане ловушки не срабатывают
-							var booby_trap_hit := false
-							var booby_avoids_damage := false
-							var booby_counter_triggers := false
-							if has_booby_traps and not booby_trap_attempted:
-								booby_trap_attempted = true
-								booby_avoids_damage = randf() * 100.0 < _combat_value("booby_traps_avoid_chance", 100.0)
-								booby_counter_triggers = randf() * 100.0 < _combat_value("booby_traps_counter_chance", 100.0)
-								booby_trap_hit = booby_avoids_damage or booby_counter_triggers
+							# v182: в стане ловушки не срабатывают. v191: бросок ловушки — единое правило боя и прогноза
+							# (BattleRules.trap_roll): одна попытка на мультиатаку врага; прогноз зовёт его же с deterministic=true.
+							var trap_state: Dictionary = BattleRulesScript.trap_roll(_rules_card_state(target_p), not planned_zone.is_empty(), booby_trap_attempted, _combat_balance(), false)
+							booby_trap_attempted = bool(trap_state["attempted"])
+							var booby_trap_hit := bool(trap_state["hit"])
+							var booby_avoids_damage := bool(trap_state["avoids"])
+							var booby_counter_triggers := bool(trap_state["counter"])
 							# v32: скрытые параметры (PETITE и др.) без боевых эффектов.
 							if booby_trap_hit:
 								await _play_booby_trap_animation(target_p, e_card)
@@ -13998,84 +14478,34 @@ func _phase_enemy_attacks() -> void:
 
 							var enemy_dmg := 0
 							var damage_calculation: Dictionary = {}
-							var damage_steps: Array[Dictionary] = []
-							if not target_p.data.card_traits.has(CardData.CardTrait.HARDCORE):
-								damage_steps.append({"label": LocX.t("re_hit_multiplier_d") % mult, "multiplier": float(mult), "floor_after": false})
-							# v114: КАМЕННАЯ КОЖА — по карте с перком танка урон меньше (dmg_cut).
-							var attack_dmg_cut := _casino_card_number(target_p, "dmg_cut")
-							if attack_dmg_cut > 0.0:
-									damage_steps.append({"label": LocX.t("casino_dmg_cut_label_d") % int(round(attack_dmg_cut * 100.0)), "multiplier": 1.0 - attack_dmg_cut, "floor_after": true})
-
 							var dmg_pos := Vector2.ZERO
 							var used_zone := ""
-							var mods = _get_defense_modifiers(target_p)
 							if not active_zones.is_empty():
-								var selected_zone: String = planned_zone
-								match selected_zone:
-									"front":
-										used_zone = "front"
-										if target_p.data.card_traits.has(CardData.CardTrait.BUSHES):
-											damage_steps.append({"label": LocX.t("bushes_damage_modifier"), "multiplier": _combat_value("bushes_front_damage_multiplier", 0.5), "floor_after": true})
-											log_lbl.text = LocX.t("battle_log_bushes")
-										var front_multiplier := _get_zone_taken_damage_multiplier(target_p, "front", mods)
-										if e_card.data != null and e_card.data.card_traits.has(CardData.CardTrait.MONSTER) and not target_p.is_water_shield_front:
-											damage_steps.append({"label": LocX.t("monster_damage_to_front_defense_1_5"), "multiplier": 1.5, "floor_after": true})
-										var front_label := LocX.t("front_defense_modifier")
-										if target_p.is_water_shield_front:
-											front_label = LocX.t("water_shield_front_2f_replaced_by_top_2f") % [float(mods["taken"]["front"]), front_multiplier]
-										damage_steps.append({"label": front_label, "multiplier": front_multiplier, "floor_after": true})
-										damage_calculation = _calculate_damage_breakdown(float(e_card.current_attack) * _casino_stun_revenge_multiplier(e_card), damage_steps)
-										enemy_dmg = int(damage_calculation["amount"])
-										if booby_avoids_damage:
-											enemy_dmg = 0
-										else:
-											if enemy_dmg > 0 and _casino_shield_absorb(target_p, "front"):
-												# v94: ЩИТ ЗАБЕГА — удар по карте поглощается целиком (раз за бой).
-												enemy_dmg = 0
-												_append_battle_journal_entry(LocX.t("casino_journal_absorbed"), "info")
-											else:
-												target_p.current_front -= enemy_dmg
-											_consume_water_shield(target_p, "front")
-										dmg_pos = _card_stat_center(target_p, "front")
-									"top":
-										used_zone = "top"
-										var top_steps := damage_steps.duplicate(true)
-										top_steps.append({"label": LocX.t("top_defense_modifier"), "multiplier": float(mods["taken"]["top"]), "floor_after": true})
-										damage_calculation = _calculate_damage_breakdown(float(e_card.current_attack) * _casino_stun_revenge_multiplier(e_card), top_steps)
-										enemy_dmg = int(damage_calculation["amount"])
-										if booby_avoids_damage:
-											enemy_dmg = 0
-										else:
-											if enemy_dmg > 0 and _casino_shield_absorb(target_p, "top"):
-												# v94: ЩИТ ЗАБЕГА — удар по карте поглощается целиком (раз за бой).
-												enemy_dmg = 0
-												_append_battle_journal_entry(LocX.t("casino_journal_absorbed"), "info")
-											else:
-												target_p.current_top -= enemy_dmg
-										dmg_pos = _card_stat_center(target_p, "top")
-									"back":
-										used_zone = "back"
-										var back_multiplier := _get_zone_taken_damage_multiplier(target_p, "back", mods)
-										if e_card.data != null and e_card.data.card_traits.has(CardData.CardTrait.MONSTER) and not target_p.is_water_shield_back:
-											damage_steps.append({"label": LocX.t("monster_damage_to_back_defense_2"), "multiplier": 2.0, "floor_after": true})
-										var back_label := LocX.t("back_defense_modifier")
-										if target_p.is_water_shield_back:
-											back_label = LocX.t("water_shield_back_2f_replaced_by_top_2f") % [float(mods["taken"]["back"]), back_multiplier]
-										var back_steps := damage_steps.duplicate(true)
-										back_steps.append({"label": back_label, "multiplier": back_multiplier, "floor_after": true})
-										damage_calculation = _calculate_damage_breakdown(float(e_card.current_attack) * _casino_stun_revenge_multiplier(e_card), back_steps)
-										enemy_dmg = int(damage_calculation["amount"])
-										if booby_avoids_damage:
-											enemy_dmg = 0
-										else:
-											if enemy_dmg > 0 and _casino_shield_absorb(target_p, "back"):
-												# v94: ЩИТ ЗАБЕГА — удар по карте поглощается целиком (раз за бой).
-												enemy_dmg = 0
-												_append_battle_journal_entry(LocX.t("casino_journal_absorbed"), "info")
-											else:
-												target_p.current_back -= enemy_dmg
-											_consume_water_shield(target_p, "back")
-										dmg_pos = _card_stat_center(target_p, "back")
+								used_zone = planned_zone
+								# v114: КАМЕННАЯ КОЖА (dmg_cut). v191: урон врага по зоне — единое правило боя и прогноза
+								# (BattleRules.enemy_hit_steps): множитель мультиудара, «каменная кожа», кусты, «Монстр»,
+								# множитель зоны (водяной щит — как верхняя), месть за стан. Шаги и их порядок — прежние.
+								var water_shield_hit := (used_zone == "front" and target_p.is_water_shield_front) or (used_zone == "back" and target_p.is_water_shield_back)
+								var hit_steps: Dictionary = BattleRulesScript.enemy_hit_steps(_rules_card_state(e_card), _rules_card_state(target_p), used_zone, water_shield_hit, mult, false, _combat_balance())
+								damage_calculation = BattleRulesScript.calculate_damage(float(hit_steps["base"]), hit_steps["steps"])
+								enemy_dmg = int(damage_calculation["amount"])
+								if booby_avoids_damage:
+									enemy_dmg = 0
+								else:
+									if enemy_dmg > 0 and _casino_shield_absorb(target_p, used_zone):
+										# v94: ЩИТ ЗАБЕГА — удар по карте поглощается целиком (раз за бой).
+										enemy_dmg = 0
+										_append_battle_journal_entry(LocX.t("casino_journal_absorbed"), "info")
+									else:
+										if used_zone == "front":
+											target_p.current_front -= enemy_dmg
+										elif used_zone == "top":
+											target_p.current_top -= enemy_dmg
+										elif used_zone == "back":
+											target_p.current_back -= enemy_dmg
+									if used_zone != "top":
+										_consume_water_shield(target_p, used_zone)
+								dmg_pos = _card_stat_center(target_p, used_zone)
 
 							var raised_multi_hit := raised_defense_hit and _trait_max_attacks(e_card.data) > 1
 							if enemy_dmg > 0 and used_zone != "":
@@ -14097,21 +14527,23 @@ func _phase_enemy_attacks() -> void:
 
 							var killing_zone := ""
 							var killing_card: Card = null
-							var counter_calculation := _calculate_damage_breakdown(float(target_p.current_attack) * _casino_crit_multiplier(target_p, e_card), [
-								{"label": LocX.t("total_counterattack_multiplier"), "multiplier": _combat_value("counter_attack_multiplier", 1.0), "floor_after": false},
-								{"label": LocX.t("link_attack_modifier"), "multiplier": float(mods["atk"]), "floor_after": true},
-								{"label": LocX.t("kill_mark_stun_step"), "multiplier": _kill_bonus_counter_factor(target_p), "floor_after": true}   # v181
-							])
+							# v191: контратака — единое правило боя и прогноза (BattleRules.counter_steps): крит и усиление
+							# контратаки, «ЗАРЯД», «ВЕРЗИЛА», общий множитель, множитель связи, множитель стана (метки убийства).
+							var counter_steps: Dictionary = BattleRulesScript.counter_steps(_rules_card_state(target_p), target_p.current_attack, e_card.current_defense, _combat_balance(), false)
+							if bool(counter_steps["crit"]) and is_instance_valid(log_lbl):
+								log_lbl.text = LocX.t("casino_crit_log")
+							var counter_calculation: Dictionary = BattleRulesScript.calculate_damage(float(counter_steps["base"]), counter_steps["steps"])
 							var counter := int(counter_calculation["amount"])
 							_kill_bonus_note_suppressed_counter(target_p)   # v181
-							# v141: перки дамагера «ФОКУС»/«ВЕЕР» — бонус по целям контратак раунда.
+							# v141: перки дамагера «ФОКУС»/«ВЕЕР» — бонус по целям контратак раунда (BattleRules.counter_target_bonus).
 							counter += _casino_counter_target_bonus(target_p, e_card)
 							if booby_trap_hit and not booby_counter_triggers:
 								counter = 0
 							var raised_counter := raised_defense_hit and used_zone == "front" and counter > 0
 							if raised_counter:
-								var extra_multiplier := maxf(0.0, _combat_value("raised_defense_multiplier", 2.0) - 1.0)
-								var extra_calculation := _calculate_damage_breakdown(float(counter), [{"label": LocX.t("counterattack_extra_damage_2"), "multiplier": extra_multiplier, "floor_after": true}])
+								# v191: дополнительный урон поднятой защиты — единое правило боя и прогноза (BattleRules.raised_counter_steps).
+								var extra_steps: Dictionary = BattleRulesScript.raised_counter_steps(counter, _combat_balance())
+								var extra_calculation := BattleRulesScript.calculate_damage(float(extra_steps["base"]), extra_steps["steps"])
 								var extra_counter := int(extra_calculation["amount"])
 								if raised_multi_hit:
 									await _perform_raised_defense_multi_counter(target_p, e_card, counter, extra_counter, counter_calculation, extra_calculation, enemy_dmg, dmg_pos, mult, hits, raised_multi_context)
@@ -14359,16 +14791,11 @@ func _phase_flank_attacks(flanks: Array) -> void:
 							impact.tween_property(source, "global_position", attack_position + Vector2(randf_range(-5.0, 5.0), randf_range(-5.0, 5.0)), _scaled_attack_animation_time(0.06))
 						await impact.finished
 
-						var modifiers: Dictionary = _get_defense_modifiers(source)
 						# v158: «ДВОЙНОЙ ФЛАНГ» (дамагер) — урон фланга по ХП врага ×2
 						# (контратака ×2 — через counter_mult в card_buffs).
-						var flank_steps: Array[Dictionary] = [
-							{"label": LocX.t("flank_attack_coefficient"), "multiplier": _combat_value("flank_attack_multiplier", 0.5), "floor_after": false}
-						]
-						if _casino_card_perk(source, "flank_power"):
-							flank_steps.append({"label": LocX.t("casino_flank_power_label"), "multiplier": 2.0, "floor_after": true})
-						flank_steps.append({"label": LocX.t("source_link_attack_modifier"), "multiplier": float(modifiers.get("atk", 1.0)), "floor_after": true})
-						var damage_calculation := _calculate_damage_breakdown(float(source.current_attack), flank_steps)
+						# v191: урон фланга — единое правило боя и прогноза (BattleRules.flank_steps).
+						var flank_steps: Dictionary = BattleRulesScript.flank_steps(source.current_attack, _rules_card_state(source), _combat_balance())
+						var damage_calculation := BattleRulesScript.calculate_damage(float(flank_steps["base"]), flank_steps["steps"])
 						var damage := int(damage_calculation["amount"])
 						target.current_defense = maxi(0, target.current_defense - damage)
 						if damage > 0:
@@ -14475,6 +14902,10 @@ func _show_end_game_ui(is_win: bool) -> void:
 				# v29: одноразовость модификаторов — после боя они снимаются.
 				Global.consume_all_card_battle_modifiers(_used_modifier_keys)
 				_result_screen_opened = true
+				# v189: бой закончен — отложенные сохранения (опыт копий) пишутся сразу.
+				Global.flush_pending_saves()
+				# v196: бой закончен — состояние ШЛЕПКА очищается, бонус не переживает бой.
+				_expire_slap_bonuses()
 				# v181: выживание закончено — сохранённый забег больше не предлагать к продолжению.
 				if _survival_active:
 					Global.clear_survival_save()

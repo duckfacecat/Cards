@@ -1,62 +1,83 @@
-MANIFEST патча v194 (v189 + v193 + v194 одним патчем). База: сборка v190.
-Формат: файл | было строк | стало строк | функции
+MANIFEST_v196 — файл | было строк (база fa49a23) | стало строк | функции изменённые/добавленные
+=========================================================================================
+Формат выдачи: все файлы ЦЕЛИКОМ (патч-блоков нет). «после A» — база + досборка пропущенных блоков,
+«итог» — после пяти правок части B. Строки считаются по «\n».
 
-Scripts/Battle.gd | 15707 | 15709 | патч-блоками (PATCH_BLOCKS/Battle.gd.txt)
-  ИЗМЕНЕНЫ: _show_end_game_ui (130->132)
-  ДОБАВЛЕНЫ: —
-  УДАЛЕНЫ: —
+1) Scripts/Battle.gd | 15419 | 15709 (после A) | 15850 (итог)
+   ЧАСТЬ A (досборка, дословно из архивов v187/v188/v190/v194):
+     изменены (31): _apply_multi_defense_group_damage, _calculate_damage_breakdown,
+       _casino_counter_target_bonus, _casino_crit_multiplier, _casino_shield_absorb,
+       _casino_stun_revenge_multiplier, _clear_interaction_forecast, _enraged_attack,
+       _forecast_apply_enraged_hit, _forecast_apply_normal_hit, _forecast_flank_damage,
+       _forecast_get_selected_zone, _forecast_initial_state, _forecast_is_card_dead,
+       _forecast_simulate_enemy_sequence, _get_card_defense_forecast, _get_dead_card_destination,
+       _get_defense_modifiers, _get_enemy_hp_forecast, _get_zone_taken_damage_multiplier,
+       _merge_forecast_scenarios, _phase_enemy_attacks, _phase_flank_attacks, _phase_heal,
+       _phase_heal_all_zones, _ready (TongueEffectIcon), _setup_cleanse_ability_button,
+       _setup_stun_ability_button, _show_end_game_ui, _unhandled_key_input, _update_enemy_hand_ui
+     добавлены (17): _combat_balance, _compute_card_defense_forecast, _compute_enemy_hp_forecast,
+       _forecast_apply_heal_effect, _forecast_blockers, _forecast_blockers_by, _forecast_board_signature,
+       _forecast_board_snapshot, _forecast_card_signature, _forecast_card_state, _forecast_group_defenders,
+       _forecast_has_raised_connection, _forecast_is_multi_def_active, _forecast_round_target_count,
+       _forecast_snapshot_group, _forecast_store, _rules_card_state
+     новые переменные: _enemy_card_back_path, _enemy_card_back_texture, _enemy_hand_panel_pool (v188),
+       BattleRulesScript (v190), _forecast_cache (v192), static _stun_clip_shader / _cleanse_clip_shader (v188)
+   ЧАСТЬ B:
+     B4 (стан и связи) изменены: _kill_bonus_stun_player_card, _get_blockers_for,
+       _collect_multi_defense_attack_groups, _is_multi_defense_group_participant_active,
+       _kill_bonus_recover_stuns, _compute_enemy_hp_forecast (прогноз HP разъярённого врага),
+       _survival_capture_player_card, _survival_restore_player_card (снимок выживания)
+     B4 добавлены: _kill_bonus_restore_stun_connections
+     B5 (ШЛЕПОК до конца хода) изменены: _apply_player_slap, _do_end_turn, _show_end_game_ui
+     B5 добавлены: _slap_record_zones, _expire_slap_bonuses, _slap_candidate_cards
+     E (v195) изменена: _pause_game (первой строкой Global.flush_pending_saves())
+     ТОЧНЫЕ ИМЕНА ФУНКЦИЙ ШЛЕПКА (существующие, найдены поиском slap/_bake_slap_icon/_slap_icon_cache):
+       _setup_slap_ability_button, _slap_energy_cost, _slap_defense_amount, _can_use_slap,
+       _can_apply_slap, _slap_icon_texture, _bake_slap_icon, _refresh_slap_ability_button,
+       _on_slap_ability_pressed, _cancel_slap_targeting, _apply_player_slap, _slap_defense_text;
+       переменные: slap_ability_button, _slap_targeting, _slap_icon_cache, SLAP_ABILITY_ICON_PATH;
+       со стороны карты: Card.add_battle_defense_bonus.
 
-Scripts/Casino.gd | 10992 | 11027 | патч-блоками (PATCH_BLOCKS/Casino.gd.txt)
-  ИЗМЕНЕНЫ: _refresh_screen_theme (12->14), _populate_run_picker (36->44), _handle_casino_result (252->254), _refresh_all (11->5)
-  ДОБАВЛЕНЫ: _do_refresh_all
-  УДАЛЕНЫ: —
+2) Scripts/Card.gd | 4146 | 4183 (после A) | 4209 (итог)
+   ЧАСТЬ A (v188): изменены _cached_texture, _get_card_flag_texture, _get_drag_data,
+     _load_texture_from_path, _ready (MetallicGleamOverlay), flush_pending_covers,
+     get_card_sfx_variants, get_card_sfx_length; добавлены _shared_gleam_shader, _trim_texture_cache;
+     новые const/vars: DragVisualScript, GLEAM_SHADER_CODE, static _gleam_shader, _sfx_variants_cache,
+     _sfx_length_cache.
+   ЧАСТЬ B: B5 добавлена expire_slap_zone (снятие шлепка с зоны); B2b изменены _build (clip-маска арта),
+     _build_progress_ui (звёзды без шейдера у призрака), _ensure_gloss (без BadgeGloss у призрака),
+     _sync_shield_aura (без MetallicGleam у призрака); новая переменная ghost_mode.
+     Существующая функция ШЛЕПКА: add_battle_defense_bonus (не менялась).
 
-Scripts/PlayerRoom.gd | 4587 | 4599 | патч-блоками (PATCH_BLOCKS/PlayerRoom.gd.txt)
-  ИЗМЕНЕНЫ: _finish_inventory_refresh (7->5)
-  ДОБАВЛЕНЫ: _do_finish_inventory_refresh
-  УДАЛЕНЫ: —
+3) Scripts/Casino.gd | 10983 | 11027 (после A) | 11027 (итог — частью B не менялся)
+   ЧАСТЬ A: изменены _enemy_card_by_id (K1), _ensure_shop_media_folders (K2), _populate_run_picker
+     (K3 + ленивая сетка), _refresh_screen_theme, _handle_casino_result (flush первой строкой),
+     _refresh_all (флаг + call_deferred); добавлена _do_refresh_all; новые const/vars:
+     CardCatalogGridScript, _refresh_all_queued, _theme_pass_after_refresh, static _shop_media_folders_ensured.
 
-Scripts/SaveService.gd | 0 | 85 | НОВЫЙ ФАЙЛ (целиком)
-  ИЗМЕНЕНЫ: —
-  ДОБАВЛЕНЫ: —
-  УДАЛЕНЫ: —
+4) Scripts/PlayerRoom.gd | 4587 | 4599 (после A) | 4785 (итог)
+   ЧАСТЬ A (v194): изменена _finish_inventory_refresh (флаг + call_deferred); добавлена
+     _do_finish_inventory_refresh; новая переменная _finish_inventory_refresh_queued.
+   ЧАСТЬ B (B1/B2): изменены _build_ui_deferred (4 этапа), _sync_inventory_chunked (бюджет 8 мс,
+     очередь торцов), _create_planned_tile, _make_inventory_tile, _update_tile_content (defer_peeks),
+     _order_tile_group, _loading_finish, _load_modifier_icon (BenchModToken, статический кэш),
+     _make_bench_ghost_card (кэш + ghost_mode), _make_drag_preview_wrapper (cache_key, rehome),
+     _get_drag_data (CollectionTile и BenchModToken — драги берут призрак из кэша);
+     добавлены _loading_finish_warmup, _configure_peek_card, _build_pending_tile_peeks,
+     _shared_tile_aura_texture, _bench_ghost_cache_key, _rehome_bench_ghost, _bench_ghost_cache_put;
+     новые переменные: _pending_peek_tiles, static _tile_aura_cache, static _modifier_icon_cache
+     (BenchModToken), static _bench_ghost_cache / _bench_ghost_order / _bench_ghost_holder,
+     const BENCH_GHOST_CACHE_LIMIT.
 
-Scripts/CardCatalogGrid.gd | 0 | 158 | НОВЫЙ ФАЙЛ (целиком)
-  ИЗМЕНЕНЫ: —
-  ДОБАВЛЕНЫ: —
-  УДАЛЕНЫ: —
+5) Scripts/VelvetTheme.gd | 592 | 592 (после A — не входил в часть A) | 609 (итог)
+   B3: изменены cloth_panel_cm и cloth_panel (StyleBoxTexture -> StyleBoxFlat, без тайлинга);
+   добавленных функций нет; _render_cloth/_cloth_shade остались в файле.
 
-Scripts/Global.gd | 4728 | 4761 | целиком
-  ИЗМЕНЕНЫ: _distribute_card_xp_evenly (25->26), add_copy_xp (20->21)
-  ДОБАВЛЕНЫ: _save_service, flush_pending_saves, request_save_profile, request_save_progress
-  УДАЛЕНЫ: —
+6) Scripts/DragVisual.gd | 39 | 39 (после A) | 68 (итог)
+   B2c: изменены _ready (pivot обёртки), _process (rotation/scale обёртки, не карты);
+   добавлены _exit_tree, _notification, _rehome_visual; новая переменная rehome_callback.
 
-Scripts/Hand.gd | 88 | 118 | целиком
-  ИЗМЕНЕНЫ: relayout (42->6)
-  ДОБАВЛЕНЫ: _do_relayout
-  УДАЛЕНЫ: —
-
-DeckBuilder.gd | 1007 | 1029 | целиком
-  ИЗМЕНЕНЫ: _populate_available_cards (59->80)
-  ДОБАВЛЕНЫ: —
-  УДАЛЕНЫ: —
-
-Shop.gd | 2052 | 2072 | целиком
-  ИЗМЕНЕНЫ: _populate (44->63)
-  ДОБАВЛЕНЫ: —
-  УДАЛЕНЫ: —
-
-Scripts/Campaign.gd | 1991 | 2004 | целиком
-  ИЗМЕНЕНЫ: _populate_card_picker (57->69)
-  ДОБАВЛЕНЫ: —
-  УДАЛЕНЫ: —
-
-CardLibrary.gd | 947 | 995 | целиком
-  ИЗМЕНЕНЫ: _refresh_grid_for_tab (67->114)
-  ДОБАВЛЕНЫ: —
-  УДАЛЕНЫ: —
-
-MainMenu.gd | 885 | 891 | целиком
-  ИЗМЕНЕНЫ: _handle_menu_action (49->51), _ready (26->28), _unhandled_input (32->34)
-  ДОБАВЛЕНЫ: —
-  УДАЛЕНЫ: —
+Документы архива: CHANGES_v196.txt, MANIFEST.txt (этот файл), VERIFY.txt, TEST_CHECKLIST.txt.
+Не включены и не менялись: Global.gd, SaveService.gd, CardCatalogGrid.gd, Hand.gd, SelfTest.gd,
+TutorialMissions.gd, BattleRules.gd, AudioManager.gd, MainMenu.gd, DeckBuilder.gd, Shop.gd,
+CardLibrary.gd, Scripts/Campaign.gd, project.godot, Translations/, GameData/.

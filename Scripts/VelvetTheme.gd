@@ -234,19 +234,36 @@ static func velvet_panel_cm(top: Color, bottom: Color, radius: int, rim: Color, 
 static func velvet_panel(top: Color, bottom: Color, radius: int, rim: Color = GOLD_DEEP, border_w: int = 2) -> StyleBoxTexture:
 	return velvet_panel_cm(top, bottom, radius, rim, border_w, Vector4.ZERO)
 
-static func cloth_panel_cm(radius: int, rim: Color, border_w: int, cm: Vector4) -> StyleBoxTexture:
+# v196: ОДНОРОДНАЯ матовая подложка панелей. Раньше центр подложки ТАЙЛИЛСЯ 64-пиксельной
+# текстурой шума (StyleBoxTexture, AXIS_STRETCH_MODE_TILE, поля среза 16 px — повтор 32×32):
+# на панели действий и каталога карт были видны повторяющиеся квадраты. Теперь это
+# StyleBoxFlat одного цвета CLOTH с матовой рамкой neutral_rim: без текстуры, без тайлинга
+# и швов при любом размере окна и прокрутке. Радиус, рамка и content margins — прежние;
+# _render_cloth/_cloth_shade остаются в файле (не удаляются), но подложки их больше не используют.
+static func cloth_panel_cm(radius: int, rim: Color, border_w: int, cm: Vector4) -> StyleBox:
 	var r := clampi(radius, 2, 13)
 	var bw := clampi(border_w, 1, 3)
 	var neutral_rim := rim.lerp(Color(0.150, 0.150, 0.160), 0.82)
-	var key := "cloth|%d|%d|%s|%s" % [r, bw, neutral_rim.to_html(), str(cm)]
-	var cached := _box_cache.get(key) as StyleBoxTexture
+	var key := "cloth_flat|%d|%d|%s|%s" % [r, bw, neutral_rim.to_html(), str(cm)]
+	var cached := _box_cache.get(key) as StyleBoxFlat
 	if cached != null:
 		return cached
-	var st := _build_box(_render_cloth(r, bw, neutral_rim), 16.0, cm, true)
-	_box_cache[key] = st
-	return st
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = CLOTH
+	sb.set_corner_radius_all(r)
+	sb.set_border_width_all(bw)
+	sb.border_color = neutral_rim
+	sb.set_border_blend(true)
+	sb.anti_aliasing = true
+	sb.content_margin_left = cm.x
+	sb.content_margin_top = cm.y
+	sb.content_margin_right = cm.z
+	sb.content_margin_bottom = cm.w
+	_box_cache[key] = sb
+	return sb
 
-static func cloth_panel(radius: int = 14, rim: Color = GOLD_DEEP, border_w: int = 2) -> StyleBoxTexture:
+# v196: тип возврата — StyleBox (однородная заливка, см. cloth_panel_cm).
+static func cloth_panel(radius: int = 14, rim: Color = GOLD_DEEP, border_w: int = 2) -> StyleBox:
 	return cloth_panel_cm(radius, rim, border_w, Vector4.ZERO)
 
 static func badge_plate(fill: Color, rim: Color, radius: int = 8) -> StyleBoxTexture:

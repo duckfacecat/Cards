@@ -19,6 +19,7 @@ const DIRTY_SURFACE_TEXTURE: Texture2D = preload("res://assets/CardIcons/dirty_s
 const WATER_SHIELD_TEXTURE: Texture2D = preload("res://assets/CardIcons/water_shield_surface.png")
 const STAR_TEXTURE: Texture2D = preload("res://assets/CardIcons/star.svg")
 const UiStyleScript := preload("res://Scripts/UiStyle.gd")
+const DragVisualScript := preload("res://Scripts/DragVisual.gd")   # v188: скрипт-обёртка перетаскивания — preload вместо load на каждый драг
 
 static var _texture_cache: Dictionary = {}
 static var _shared_empty_stylebox: StyleBoxEmpty = StyleBoxEmpty.new()
@@ -27,6 +28,10 @@ static var _effect_layout_version: int = 0
 static var _card_flag_texture_cache: Dictionary = {}
 static var _unavailable_texture_path_cache: Dictionary = {}
 static var _texture_path_cache: Dictionary = {}
+# v188: варианты звука карты (по базовому пути) и длина звука (по пути) — статические
+# кэши: на каждый play_card_sfx/запрос длины заново шли ResourceLoader.exists ×10 и load.
+static var _sfx_variants_cache: Dictionary = {}
+static var _sfx_length_cache: Dictionary = {}
 # v186: общий материал звёзд и очередь отложенных обложек.
 static var _star_shader_material: ShaderMaterial = null
 static var _pending_cover_cards: Dictionary = {}
@@ -152,7 +157,14 @@ static func _cached_texture(path: String) -> Texture2D:
 	var loaded := load(clean) as Texture2D
 	if loaded != null:
 		_texture_cache[clean] = loaded
+		_trim_texture_cache(_texture_cache)   # v188
 	return loaded
+
+# v188: обрезка статических кэшей текстур до 400 записей: Dictionary хранит порядок
+# вставки, первыми уходят самые старые. Вызывается после каждого присваивания в кэш.
+static func _trim_texture_cache(cache: Dictionary) -> void:
+	while cache.size() > 400:
+		cache.erase(cache.keys()[0])
 
 # v186: шейдер звёзд компилируется ОДИН раз на весь процесс.
 static func _shared_star_material() -> ShaderMaterial:
@@ -607,16 +619,9 @@ class KillMarkOverlay extends Control:
 		draw_string(font, Vector2(pill_rect.end.x - 8.0 - turns_width, pill_rect.get_center().y + 4.5), turns_text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, mark_color)
 
 class MetallicGleamOverlay extends Control:
-	func _ready() -> void:
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		clip_contents = false
-		var surface := ColorRect.new()
-		surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		surface.color = Color(1.0, 1.0, 1.0, 0.0)
-		var shader := Shader.new()
-		shader.code = """
+	# v188: код шейдера блика — константа (текст скопирован посимвольно), сам Shader
+	# компилируется ОДИН раз на процесс (_gleam_shader); раньше Shader.new() был в _ready КАЖДОГО оверлея.
+	const GLEAM_SHADER_CODE := """
 shader_type canvas_item;
 render_mode unshaded;
 uniform vec4 gleam_color : source_color = vec4(1.0, 0.92, 0.65, 1.0);
@@ -635,9 +640,26 @@ void fragment() {
 	COLOR = vec4(gleam_color.rgb, clamp(alpha, 0.0, 0.85));
 }
 """
+	static var _gleam_shader: Shader = null
+
+	static func _shared_gleam_shader() -> Shader:
+		if _gleam_shader == null:
+			_gleam_shader = Shader.new()
+			_gleam_shader.code = GLEAM_SHADER_CODE
+		return _gleam_shader
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		clip_contents = false
+		var surface := ColorRect.new()
+		surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		surface.color = Color(1.0, 1.0, 1.0, 0.0)
 		var gleam_material := ShaderMaterial.new()
-		gleam_material.shader = shader
+		gleam_material.shader = _shared_gleam_shader()   # v188
 		surface.material = gleam_material
+		add_child(surface)
 		add_child(surface)
 
 	func set_metal_color(color_value: Color) -> void:
@@ -790,6 +812,11 @@ var summon_countdown_badge: Label = null
 var _last_card_sfx_paths: Dictionary = {}
 # v186: отложенная расшифровка обложки (кабинет игрока).
 var defer_cover_decode := false
+# v196: ОБЛЕГЧЁННЫЙ призрак переноса (PlayerRoom._make_bench_ghost_card): без глянца панелей
+# (BadgeGloss), без шейдера звёзд и MetallicGleam, без clip-маски арта — призрак строится
+# быстрее и не тянет шейдеры за собой при переносе. Обложка, рамки и цифры остаются.
+# Вид призрака — карта без блеска и с прямыми углами обложки (допустимое отличие).
+var ghost_mode := false
 var _cover_pending_registered := false
 
 # ---------------------------------------------------------------------------
@@ -1100,6 +1127,8 @@ func get_visual_theme_color(key: String, fallback: Color) -> Color:
 
 # v185: полировка НА ПАНЕЛЯХ; старый глянец карты снимается.
 func _ensure_gloss() -> void:
+	if ghost_mode:
+		return   # v196: у призрака глянец панелей не строится
 	var old := get_node_or_null("CardGloss")
 	if old != null:
 		old.queue_free()
@@ -1256,6 +1285,7 @@ func _get_card_flag_texture(flag_value: String) -> Texture2D:
 			if ResourceLoader.exists(png_path):
 				loaded_flag = _cached_texture(png_path)
 		_card_flag_texture_cache[flag_key] = loaded_flag
+		_trim_texture_cache(_card_flag_texture_cache)   # v188
 	return _card_flag_texture_cache.get(flag_key) as Texture2D
 
 func _refresh_card_flag() -> void:
@@ -1446,6 +1476,7 @@ static func flush_pending_covers(max_fallback_decodes: int = 2) -> int:
 		var warm: Texture2D = CardDatabase.get_warmup_cover_texture(str(entry["normalized"]), str(entry["resolved"]), int(entry["mtime"]))
 		if warm != null:
 			_texture_path_cache[str(entry["key"])] = warm
+			_trim_texture_cache(_texture_path_cache)   # v188
 			_pending_cover_cards.erase(id_value)
 			card._update_card_art()
 			continue
@@ -1512,6 +1543,7 @@ func _load_texture_from_path(path: String) -> Texture2D:
 	var shared_texture := CardDatabase.get_warmup_cover_texture(normalized_path, resolved_path, resolved_mtime)
 	if shared_texture != null:
 		_texture_path_cache[cache_key] = shared_texture
+		_trim_texture_cache(_texture_path_cache)   # v188
 		return shared_texture
 	if resolved_mtime <= 0 and not FileAccess.file_exists(resolved_path):
 		_unavailable_texture_path_cache[normalized_path] = true
@@ -1554,6 +1586,7 @@ func _load_texture_from_path(path: String) -> Texture2D:
 			image.generate_mipmaps()
 		var created_texture := ImageTexture.create_from_image(image)
 		_texture_path_cache[cache_key] = created_texture
+		_trim_texture_cache(_texture_path_cache)   # v188
 		CardDatabase.store_cover_texture_shared(normalized_path, resolved_path, resolved_mtime, created_texture)
 		return created_texture
 	_unavailable_texture_path_cache[normalized_path] = true
@@ -2288,6 +2321,11 @@ func play_card_sfx(event: String, fallback_key: String = "", volume_db: float = 
 		AudioManager.play_sfx_at(fallback_key, global_position, volume_db)
 
 func get_card_sfx_variants(base_path: String) -> Array:
+	# v188: статический кэш по базовому пути — на каждый play_card_sfx заново шли ResourceLoader.exists ×10.
+	# Пустой результат (пути нет) не кэшируется. Новые файлы вариантов «_1»–«_9» подхватятся после перезапуска.
+	if _sfx_variants_cache.has(base_path):
+		var cached_variants: Array = _sfx_variants_cache[base_path]
+		return cached_variants
 	var paths: Array = []
 	if base_path == "" or not ResourceLoader.exists(base_path):
 		return paths
@@ -2298,6 +2336,7 @@ func get_card_sfx_variants(base_path: String) -> Array:
 		var v = base + "_" + str(i) + "." + ext
 		if ResourceLoader.exists(v):
 			paths.append(v)
+	_sfx_variants_cache[base_path] = paths
 	return paths
 
 func get_card_sfx_length(event: String, fallback_key: String = "") -> float:
@@ -2314,9 +2353,14 @@ func get_card_sfx_length(event: String, fallback_key: String = "") -> float:
 		"select":
 			base_path = data.custom_select_sound
 	if base_path != "" and ResourceLoader.exists(base_path):
+		# v188: длина звука кэшируется по пути (load + get_length шли на каждый запрос анимации атаки).
+		if _sfx_length_cache.has(base_path):
+			return float(_sfx_length_cache[base_path])
 		var stream = load(base_path)
 		if stream:
-			return stream.get_length()
+			var stream_length: float = stream.get_length()
+			_sfx_length_cache[base_path] = stream_length
+			return stream_length
 	elif fallback_key != "":
 		return AudioManager.get_sfx_length(fallback_key)
 	return 0.2
@@ -2344,7 +2388,7 @@ func _build() -> void:
 	mask_style.set_corner_radius_all(12)
 	image_mask.add_theme_stylebox_override("panel", mask_style)
 	image_mask.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	image_mask.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	image_mask.clip_children = CanvasItem.CLIP_CHILDREN_DISABLED if ghost_mode else CanvasItem.CLIP_CHILDREN_AND_DRAW   # v196: у призрака clip-маска арта выключена
 	image_mask.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	art_texture_rect = TextureRect.new()
 	art_texture_rect.name = "CardArtwork"
@@ -2670,7 +2714,7 @@ func _build_progress_ui() -> void:
 		var star := TextureRect.new()
 		star.name = "CardLevelStar%d" % (i + 1)
 		star.texture = STAR_TEXTURE
-		star.material = star_material
+		star.material = null if ghost_mode else star_material   # v196: у призрака звёзды без шейдера
 		star.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		star.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		star.position = Vector2(84 + i * 10, 256)
@@ -3476,7 +3520,7 @@ func _sync_shield_aura() -> void:
 		_shield_aura.position = Vector2.ZERO
 		_shield_aura.size = size
 		_shield_aura.queue_redraw()
-		if not is_instance_valid(_shield_gleam):
+		if not ghost_mode and not is_instance_valid(_shield_gleam):   # v196: у призрака MetallicGleam не строится
 			var gleam_node := MetallicGleamOverlay.new()
 			gleam_node.name = "ShieldGleamOverlay"
 			gleam_node.z_index = 1
@@ -3536,6 +3580,25 @@ func add_battle_defense_bonus(amount: int) -> int:
 	casino_run_flat_mods = mods
 	update_stats()
 	return buffed
+
+# v196: снять ШЛЕПОК с одной зоны (Battle._expire_slap_bonuses — конец фазы атаки хода
+# и конец боя). Текущее значение возвращается к значению до шлепка, если не опустилось
+# ниже него: current = min(current, base). Максимум зоны и плоская прибавка
+# casino_run_flat_mods уменьшаются на bonus — бонус не переносится на следующий ход.
+# Обратна add_battle_defense_bonus по максимуму.
+func expire_slap_zone(zone: String, base: int, bonus: int) -> void:
+	if data == null or bonus == 0:
+		set("current_" + zone, mini(int(get("current_" + zone)), maxi(0, base)))
+		update_stats()
+		return
+	var stat_key := "def_" + zone
+	if int(data.get(stat_key)) > 0:
+		data.set(stat_key, maxi(0, int(data.get(stat_key)) - bonus))
+		var mods := casino_run_flat_mods.duplicate(true)
+		mods[stat_key] = int(mods.get(stat_key, 0)) - bonus
+		casino_run_flat_mods = mods
+	set("current_" + zone, mini(int(get("current_" + zone)), maxi(0, base)))
+	update_stats()
 
 func update_stats() -> void:
 	if is_instance_valid(def_front_lbl):
@@ -3743,7 +3806,7 @@ func _get_drag_data(_at_position: Vector2) -> Variant:
 		source_zone = _get_def_zone_at(_at_position)
 	var is_heal_drag := source_zone != ""
 	var wrapper := Control.new()
-	wrapper.set_script(load("res://Scripts/DragVisual.gd"))
+	wrapper.set_script(DragVisualScript)   # v188: preload-константа вместо load на каждый драг
 	var preview_scale := 1.1
 	var preview_card_size := CARD_SIZE * preview_scale
 	wrapper.custom_minimum_size = preview_card_size

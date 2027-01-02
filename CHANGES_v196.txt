@@ -1,0 +1,155 @@
+CHANGES_v196.txt — НАРЯД v196: досборка пропущенных патч-блоков + пять правок кабинета/боя
+=====================================================================================
+База: GitHub duckfacecat/Cards @ fa49a23 (коммит «d», 02.01.2027). Сверка базы ДО работы:
+Scripts/Battle.gd 15419, Card.gd 4146, Casino.gd 10983, PlayerRoom.gd 4587 строк — совпало;
+дополнительно большие файлы базы сверены по git-blob SHA с рабочей копией (побайтно).
+ZIP к наряду в загрузку не попал — база взята напрямую из GitHub на коммите fa49a23
+(чтение через коннектор), VelvetTheme.gd базы (blob 16c0fa6d…) переписан побайтно и проверен по SHA.
+Вarchives прошлых поставок блоки взяты дословно (v187 «Самопроверка», v188, v190, v194).
+
+Все файлы выдаются ЦЕЛИКОМ (патч-блоков в этом наряде нет). Отступы — табы, без CR.
+Ни одна существующая функция не удалена. Новые места помечены # v188 / v190 / v194 / v195 / v196.
+
+-------------------------------------------------------------------------------------
+ЧАСТЬ A — ДОСБОРКА (какие блоки теперь применены к большим файлам)
+-------------------------------------------------------------------------------------
+Scripts/Battle.gd (15419 -> 15709 после A, -> 15850 после B):
+  A. v187 — func _unhandled_key_input: ветка F9 (ход игрока, не _busy): parity «прогноз/факт»
+     через SelfTest.gd, seed(12345), отчёт GameData/selftest_report.txt, тост «SELFTEST: N PASS / M FAIL».
+     ESC/SPACE/ENTER и чит-буфер — дословно как в базе.
+  B. v188 B1–B5: _update_enemy_hand_ui (кэш рубашки на бой + пул панелей руки врага);
+     _get_dead_card_destination (прямоугольники слотов/трупов один раз, 60 попыток, порог 45);
+     _setup_stun_ability_button / _setup_cleanse_ability_button (static _stun_clip_shader /
+     _cleanse_clip_shader, строки .code без изменений); TongueEffectIcon._ready (static _icon_cache);
+     static _enemy_card_back_texture / _enemy_hand_panel_pool.
+  C. v190+v191+v192: const BattleRulesScript после CASINO_HEAL_ALL_ZONES_SCALE; обёртки
+     _calculate_damage_breakdown / _get_defense_modifiers (+ _combat_balance); 11 правил званы боем
+     и прогнозом; _rules_card_state; детерминированный прогноз (крит 1+p×(m−1), ловушки при шансе ≥100%);
+     «задняя ×2» сохранена (back_always_double); _forecast_board_snapshot; _forecast_cache
+     (ключ = подпись стола + D/H + id, FORECAST_CACHE_LIMIT 1024, сброс только в
+     _clear_interaction_forecast).
+  D. v194 — _show_end_game_ui: Global.flush_pending_saves() сразу после _result_screen_opened = true.
+  E. v195 — func _pause_game: первой строкой Global.flush_pending_saves().
+
+Scripts/Card.gd (4146 -> 4183 после A, -> 4209 после B): 10 блоков v188 (C1 preload
+  DragVisualScript; C3 MetallicGleamOverlay: const GLEAM_SHADER_CODE + static _gleam_shader;
+  C4/C5 статические кэши звука карты; C6 _trim_texture_cache (400) после каждого из 5 присваиваний
+  в кэши текстур). Содержимое v185/v187 (ШЛЕПОК и др.) сохранено.
+
+Scripts/Casino.gd (10983 -> 11027, частью B не менялся): K1 _enemy_card_by_id ->
+  CardDatabase.get_enemy_card_by_id; K2 _ensure_shop_media_folders — static-флаг «раз за запуск»;
+  K3 + 7 блоков v194: const CardCatalogGridScript, _refresh_screen_theme (_picker_dirty = true,
+  _picker_slots_signature = "", _theme_pass_after_refresh = true, второй ThemeManager.apply убран),
+  _populate_run_picker (ленивая сетка + три set_process*(false)), _handle_casino_result (первой
+  строкой flush), переменные очереди, _refresh_all -> флаг + call_deferred("_do_refresh_all"),
+  новая _do_refresh_all (миграция v114, v158, _ensure_card_trees, _refresh_run_tab, докраска темы).
+
+Scripts/PlayerRoom.gd (4587 -> 4599 после A, -> 4785 после B): 3 блока v194 — переменная очереди,
+  _finish_inventory_refresh -> флаг + call_deferred, новая _do_finish_inventory_refresh.
+
+-------------------------------------------------------------------------------------
+ЧАСТЬ B — ПЯТЬ ПРАВОК (v196)
+-------------------------------------------------------------------------------------
+B1. ЛАГ ПРИ ЗАГРУЗКЕ КАБИНЕТА (Scripts/PlayerRoom.gd)
+  a) _build_ui_deferred разбит на 4 этапа с await get_tree().process_frame между ними:
+     (1) фон + шапка + валюты, (2) левая зона/вкладки, (3) панель действий, (4) проход темы и
+     запуск сборки инвентаря. Экран загрузки строится в _ready (кадр клика) и живёт до конца
+     сборки инвентаря. Порядок построения и содержимое не менялись.
+  b) Бюджет кадра tile_frame_budget = 8.0 мс всегда (было 24 при экране загрузки / 12 без);
+     отсчёт кадра начинается ДО планирования. Торцы веера: при ПЕРВИЧНОЙ сборке каталога плитка
+     создаётся без setup-а торцов, торцы строятся позже по ОДНОЙ карте за шаг
+     (_build_pending_tile_peeks, очередь _pending_peek_tiles) в бюджете кадра и обязательно
+     до закрытия экрана загрузки. Раньше плитка с 4 торцами = 5 полных Card.setup в одном кадре.
+     Аура плитки (GradientTexture2D 240×320) — ОБЩАЯ статическая текстура по ключу
+     «редкость|fragment_mode» (_shared_tile_aura_texture), узел TileAura остаётся своим у каждой плитки.
+     Убран повторный setup основной карты на новой плитке (его делает _update_tile_content).
+  c) _order_tile_group: устаревшие плитки (queue_free) сразу отсоединяются от контейнера,
+     move_child — только если фактический индекс плитки отличается от целевого (раньше каждая
+     устаревшая плитка сдвигала индексы и вызывала перенос всех следующих — O(n²)).
+  d) _loading_finish: prime_shred_result_queue / prime_collection_cover_warmup /
+     FragmentsFX.start_cover_warmup вынесены в call_deferred("_loading_finish_warmup").
+  e) _load_modifier_icon (BenchModToken): статический кэш текстуры по виду (отсутствующая
+     иконка тоже запоминается как null).
+  Дополнительно найдено профилем: основной вклад в кадр давали не Card.setup сам по себе
+  (1.6 мс), а 4 торца + вход в дерево; поэтому торцы разбиты по кадрам.
+
+B2. ПЕРЕНОС КАРТ В КАБИНЕТЕ (Scripts/PlayerRoom.gd, Scripts/Card.gd, Scripts/DragVisual.gd)
+  a) КЭШ призрака: static _bench_ghost_cache по ключу «progress_key|uid|level|size»
+     (_bench_ghost_cache_key; level 0 = текущий отображаемый уровень карты). Призрак строится один раз
+     (_make_bench_ghost_card(..., copy_uid, cached = true)) и переиспользуется; при смене копии,
+     уровня или размера — новый ключ. Godot удаляет превью переноса вместе с дочерними узлами,
+     поэтому DragVisual в конце переноса (_exit_tree / NOTIFICATION_PREDELETE) отсоединяет призрак
+     и возвращает его в кэш (rehome_callback -> PlayerRoom._rehome_bench_ghost ->
+     _bench_ghost_cache_put). Предел кэша — 24 призрака, самый старый освобождается.
+     Анимации перелёта (_bench_fly_card, _fly_object_to_center) получают собственные копии, как раньше.
+  b) Облегчённый призрак: Card.ghost_mode = true (ставится до setup): без BadgeGloss на панелях,
+     звёзды уровня без шейдерного материала, MetallicGleam не строится, clip-маска арта выключена
+     (CLIP_CHILDREN_DISABLED). Остаются обложка, рамки, цифры. ВИД ПРИЗРАКА = карта без блеска и
+     с прямыми (не скруглёнными маской) углами обложки — допустимое отличие по наряду.
+  c) DragVisual.gd: покачивание/растяжение применяется ТОЛЬКО к обёртке (rotation/scale самой
+     обёртки вокруг точки захвата — её верхнего левого угла); visual_node (карта) не трансформируется
+     и её поддерево не перерисовывается каждый кадр. Фрагментный путь (_make_fragment_drag_ghost)
+     не менялся.
+
+B3. ОДНОРОДНАЯ ПОДЛОЖКА ПАНЕЛЕЙ (Scripts/VelvetTheme.gd)
+  Источник квадратов — cloth_panel_cm: StyleBoxTexture с 64-пиксельной текстурой шума и
+  AXIS_STRETCH_MODE_TILE (центр тайлился квадратами 32×32). Заменено на StyleBoxFlat цвета
+  VelvetTheme.CLOTH с матовой рамкой neutral_rim (border_blend, anti_aliasing): без текстуры,
+  без тайлинга и швов при любом размере. Радиус (clamp 2..13, как раньше), ширина рамки и
+  content margins сохранены; тип возврата cloth_panel_cm/cloth_panel — StyleBox. Этим боксом
+  стильятся ВСЕ PanelContainer кабинета через refresh_room/style_panel и панель TabContainer.
+  Золотые рамки/кнопки/вкладки (velvet_panel_*, flat) не менялись. _render_cloth/_cloth_shade
+  остались в файле (не удаляются), но подложки их больше не используют.
+  ФОН кабинета (RoomBackdrop, ткань 64px STRETCH_TILE) не менялся — наряд говорит о подложках панелей.
+
+B4. ЗАСТАНЕННАЯ КАРТА НЕ УЧАСТВУЕТ В СВЯЗЯХ (Scripts/Battle.gd)
+  a) _kill_bonus_stun_player_card: до стана связи и авто-связи сохраняются в meta
+     kill_bonus_stun_saved ({connections, auto_locked}) — только если карта ещё не застанена
+     (повторный стан в стане не затирает первую запись), затем connections.clear(),
+     auto_locked.clear(), update_defense_label(), _update_lines_and_auras(), _check_stan_validity().
+  b) _get_blockers_for: карты игрока с stun_turns > 0 пропускаются (не нейтрализуют врага).
+  c) _collect_multi_defense_attack_groups и _is_multi_defense_group_participant_active: застаненный
+     защитник пропускается.
+  d) _kill_bonus_recover_stuns: при снятии стана связи восстанавливаются новой функцией
+     _kill_bonus_restore_stun_connections — только легальные (враг жив и на столе, зона > 0, зона
+     не загрязнена, граф остаётся корректным по _connection_graph_is_valid); нелегальные
+     отбрасываются; после восстановления _update_lines_and_auras() и _check_stan_validity().
+     Восстановление срабатывает и если стан снят иным путём (не через фазу).
+  e) Прогноз зеркалит автоматически (связи сняты у самой карты, _get_blockers_for общий). Дополнительно
+     исправлен прогноз HP разъярённого врага (_compute_enemy_hp_forecast): оглушительница учитывается
+     как участник, даже когда она не блокирует этого врага (связана с другими) — раньше прогноз отвечал
+     «без изменений», а враг в бою получал урон от контратаки (F9 parity давал 1 FAIL на доске с яростью).
+  f) Стан врагов не тронут. Новые связи застаненной картой по-прежнему запрещены
+     (has_clean_defense / can_add_connection) — не менялись.
+  Снимок выживания (v181) дополнен: переносятся slap_zones и kill_bonus_stun_saved, чтобы после
+  продолжения забега работали снятие ШЛЕПКА и возврат связей.
+
+B5. ШЛЕПОК — БОНУС ДО КОНЦА ХОДА (Scripts/Card.gd, Scripts/Battle.gd)
+  Функции ШЛЕПКА: Battle._apply_player_slap (применение), _slap_defense_text (бейдж «ЗАЩ +N»),
+  _can_apply_slap, _slap_energy_cost, _slap_defense_amount, _setup_slap_ability_button,
+  _refresh_slap_ability_button, _on_slap_ability_pressed, _cancel_slap_targeting, _slap_icon_texture,
+  _bake_slap_icon; Card.add_battle_defense_bonus (прибавка к максимуму и текущим значениям).
+  Новая семантика:
+  a) При шлепке для каждой затронутой зоны (максимум зоны > 0) запоминаются slap_base = значение ДО
+     шлепка и slap_bonus = прибавка (meta «slap_zones»: {zone: {base, bonus}}); повторный шлепок в том
+     же ходу прибавляет к bonus, base остаётся первым. Бейдж «ЗАЩ +N» (ключ slap_badge_d) показывается,
+     пока бонус активен.
+  b) В КОНЦЕ фазы атаки этого хода (в _do_end_turn сразу после await _combat_phase(), до
+     _casino_idle_summons_process) новая _expire_slap_bonuses: для каждой карты игрока на столе и в руке,
+     для каждой зоны с активным шлепком — current = min(current, base) (Card.expire_slap_zone),
+     максимум зоны и плоская прибавка casino_run_flat_mods возвращаются к значениям до шлепка,
+     записи и бейдж снимаются. Правило заказчика: зону не атаковали -> base; урон <= бонуса -> base;
+     урон > бонуса -> base − (урон − бонус).
+  c) Бонус не переносится на следующий ход; конец боя (_show_end_game_ui) очищает состояние шлепка.
+     Прогноз считает по текущим значениям (с бонусом) — как раньше.
+  ТЕКСТЫ: подсказка способности (slap_ability_tip) и строка журнала (slap_ability_done_card_s)
+  в Translations/ всё ещё говорят «до конца боя»; бейдж называется «ЗАЩ +N», а не «ШЛЕПОК +N».
+  Translations/ по наряду не трогаю — ключи нужно обновить следующим нарядом (5 языков).
+
+-------------------------------------------------------------------------------------
+ЧТО НЕ ТРОГАЛИ
+-------------------------------------------------------------------------------------
+Global.gd, SaveService.gd, CardCatalogGrid.gd, Hand.gd, SelfTest.gd, TutorialMissions.gd,
+BattleRules.gd, AudioManager.gd, MainMenu.gd, DeckBuilder.gd, Shop.gd, CardLibrary.gd,
+Scripts/Campaign.gd, project.godot, Translations/, GameData/. Формулы урона/баланс/цены/шансы
+не менялись, кроме намеренных правок B4 и B5.
